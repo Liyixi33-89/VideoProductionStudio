@@ -66,6 +66,7 @@ from .modules.workflow.service import (
     list_events,
     list_runs,
     record_event,
+    resume_run,
     start_run,
 )
 from .modules.credential.service import (
@@ -344,6 +345,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def list_runs_endpoint(project_id: str | None = None) -> dict[str, object]:
         """FR-10 运行记录只读列表。"""
         return {"items": await list_runs(project_id)}
+
+    @app.post("/runs/{run_id}/resume", status_code=200)
+    async def resume_run_endpoint(run_id: str, request: Request) -> Response:
+        """显式恢复：清除 WAITING_RECOVERY，回到 checkpoint 阶段。"""
+        try:
+            payload = await request.json()
+            view = await resume_run(run_id, payload.get("reason", ""))
+        except WorkflowError as exc:
+            return JSONResponse(status_code=409, content={"error": "WORKFLOW_ERROR", "details": str(exc)})
+        return JSONResponse(status_code=200, content=view)
 
     # ---------- FR-1.5 凭证管理（只存引用） ----------
 

@@ -65,6 +65,9 @@ _TERMINAL_EVENT_STATUS = {
     "run.cancelled": "CANCELLED",
 }
 
+# 恢复相关：人工暂停状态（只能通过显式 resume 清除，后台轮询不得清除）
+RECOVERY_STATUS = "WAITING_RECOVERY"
+
 
 async def start_run(spec_id: str) -> dict:
     """创建 WorkflowRun，绑定 APPROVED 规格，进入产线首阶段。
@@ -111,11 +114,23 @@ async def record_event(run_id: str, event_type: str, payload: dict) -> dict:
 
     事件写 WorkflowEvent（run_id + idempotency_key 唯一）；若触发终态事件，
     同步更新 WorkflowRun.status。
+
+    恢复语义：
+      - 失败事件（*.failed / run.failed）进入 WAITING_RECOVERY，并写 checkpoint 快照。
+      - 处于 WAITING_RECOVERY 时，只有 resume_run() 的显式事件能清除该状态；
+        其他事件一律被拒绝（后台轮询/重试不得静默清除恢复态）。
     """
     async with get_session() as session:
         run = await session.get(WorkflowRun, run_id)
         if run is None:
             raise WorkflowError(f"run '{run_id}' not found")
+
+        # 恢复态闸门：非显式恢复事件不得推进
+        if run.status == RECOVERY_STATUS and event_type != "run.resumed":
+            raise WorkflowError(
+                f"run '{run_id}' is in {RECOVERY_STATUS}; call resume explicitly "
+                f"(rejected event: {event_type})"
+            )
 
         # 幂等键：run_id + event_type + payload 摘要
         idem_key = f"{run_id}:{event_type}:{_hash_payload(payload)}"
@@ -140,7 +155,17 @@ async def record_event(run_id: str, event_type: str, payload: dict) -> dict:
 
         # 状态推进
         run.updated_at = now
-        if event_type in _TERMINAL_EVENT_STATUS:
+
+        if event_type in ("keyframe.failed", "video.failed", "run.failed"):
+            # 失败进入恢复态，并保存当前阶段为 checkpoint（供 resume 回到该阶段）
+            run.checkpoint_ref = run.current_stage
+            run.status = RECOVERY_STATUS
+        elif event_type == "run.resumed":
+            # 显式恢复：回到 checkpoint 记录的阶段
+            run.current_stage = run.checkpoint_ref or run.current_stage
+            run.status = run.current_stage
+            run.checkpoint_ref = None
+        elif event_type in _TERMINAL_EVENT_STATUS:
             run.status = _TERMINAL_EVENT_STATUS[event_type]
         else:
             transitions = _TRANSITIONS.get(run.current_stage, {})
@@ -151,6 +176,25 @@ async def record_event(run_id: str, event_type: str, payload: dict) -> dict:
 
         await session.commit()
         return _event_to_view(event)
+
+
+async def resume_run(run_id: str, reason: str) -> dict:
+    """显式恢复：清除 WAITING_RECOVERY，回到 checkpoint 阶段（硬规则：仅显式调用）。"""
+    if not reason or not reason.strip():
+        raise WorkflowError("resume reason must not be empty")
+
+    async with get_session() as session:
+        run = await session.get(WorkflowRun, run_id)
+        if run is None:
+            raise WorkflowError(f"run '{run_id}' not found")
+        if run.status != RECOVERY_STATUS:
+            raise WorkflowError(f"run '{run_id}' is not in {RECOVERY_STATUS} (current: {run.status})")
+        checkpoint = run.checkpoint_ref
+
+    await record_event(run_id, "run.resumed", {"reason": reason.strip(), "checkpoint": checkpoint})
+    view = await get_run(run_id)
+    assert view is not None
+    return view
 
 
 async def get_run(run_id: str) -> dict | None:
@@ -223,6 +267,7 @@ async def list_runs(project_id: str | None = None) -> list[dict]:
                 "kind": run.kind,
                 "status": run.status,
                 "currentStage": run.current_stage,
+                "checkpointRef": run.checkpoint_ref,
                 "totalCost": float(total_cost or 0.0),
                 "keyframeCount": int(keyframe_count or 0),
                 "clipCount": int(clip_count or 0),
@@ -253,6 +298,7 @@ def _run_to_view(run: WorkflowRun) -> dict:
         "specVersionId": run.spec_version_id,
         "status": run.status,
         "currentStage": run.current_stage,
+        "checkpointRef": run.checkpoint_ref,  # 恢复位置（WAITING_RECOVERY 时非空）
         "createdAt": run.created_at,
         "updatedAt": run.updated_at,
     }

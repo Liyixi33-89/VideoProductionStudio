@@ -1190,3 +1190,99 @@ async def test_credential_save_reference_and_reject_plaintext(tmp_path):
         await save_credential("proto-y", "sk-ant-api03-abcdefghijklmnopqrstuvwxyz123456", "claude")
 
     await dispose_engine()
+
+
+# ---------- 恢复语义 ----------
+
+
+@pytest.mark.asyncio
+async def test_failure_enters_recovery_and_explicit_resume(tmp_path):
+    """失败进入 WAITING_RECOVERY + checkpoint；resume 回到 checkpoint 阶段。"""
+    from app.db import init_engine, init_schema, dispose_engine
+    from app.config import Settings
+    from app.modules.spec.service import approve_spec, commit_spec
+    from app.modules.workflow.service import (
+        RECOVERY_STATUS,
+        WorkflowError,
+        get_run,
+        record_event,
+        resume_run,
+        start_run,
+    )
+
+    settings = Settings(database_url=f"sqlite+aiosqlite:///{tmp_path / 'rec.db'}")
+    init_engine(settings)
+    await init_schema()
+
+    from app.models import VideoProject
+    async with get_session() as session:
+        session.add(VideoProject(id="p1", source_text="", status="DRAFTING", created_at="t", updated_at="t"))
+        await session.commit()
+
+    bible = {"id": "b1", "projectId": "p1", "version": 1, "logline": "x", "genre": "drama",
+             "style": "s", "characters": [], "locations": [], "constraints": []}
+    shot_list = {"id": "sl1", "projectId": "p1", "bibleVersionId": "b1", "version": 1,
+                 "shots": [{"id": "s1", "order": 0, "durationSec": 4.0, "characterIds": [], "visualPrompt": "特写", "motionPrompt": "推近"}]}
+    spec = await commit_spec("p1", "drama", bible, shot_list=shot_list)
+    await approve_spec(spec.id)
+    run = await start_run(spec.id)
+
+    # 推进到 VIDEO_GENERATING
+    await record_event(run["id"], "keyframe.completed", {"shotId": "s1"})
+    await record_event(run["id"], "keyframe.approved", {"shotId": "s1"})
+    r = await get_run(run["id"])
+    assert r["currentStage"] == "VIDEO_GENERATING"
+
+    # 失败 → 恢复态 + checkpoint 记录当前阶段
+    await record_event(run["id"], "video.failed", {"shotId": "s1"})
+    r2 = await get_run(run["id"])
+    assert r2["status"] == RECOVERY_STATUS
+    assert r2["checkpointRef"] == "VIDEO_GENERATING"
+
+    # 闸门：恢复态下普通事件被拒
+    with pytest.raises(WorkflowError):
+        await record_event(run["id"], "video.completed", {"shotId": "s1"})
+
+    # 显式 resume 回到 checkpoint
+    r3 = await resume_run(run["id"], "供应商已恢复")
+    assert r3["status"] == "VIDEO_GENERATING"
+    assert r3["checkpointRef"] is None
+
+    # 恢复后可继续推进
+    await record_event(run["id"], "video.completed", {"shotId": "s1"})
+    r4 = await get_run(run["id"])
+    assert r4["currentStage"] == "COMPOSING"
+
+    await dispose_engine()
+
+
+@pytest.mark.asyncio
+async def test_resume_requires_recovery_state(tmp_path):
+    """非恢复态调用 resume 被拒。"""
+    from app.db import init_engine, init_schema, dispose_engine
+    from app.config import Settings
+    from app.modules.spec.service import approve_spec, commit_spec
+    from app.modules.workflow.service import WorkflowError, resume_run, start_run
+
+    settings = Settings(database_url=f"sqlite+aiosqlite:///{tmp_path / 'rec2.db'}")
+    init_engine(settings)
+    await init_schema()
+
+    from app.models import VideoProject
+    async with get_session() as session:
+        session.add(VideoProject(id="p1", source_text="", status="DRAFTING", created_at="t", updated_at="t"))
+        await session.commit()
+
+    bible = {"id": "b1", "projectId": "p1", "version": 1, "logline": "x", "genre": "drama",
+             "style": "s", "characters": [], "locations": [], "constraints": []}
+    shot_list = {"id": "sl1", "projectId": "p1", "bibleVersionId": "b1", "version": 1,
+                 "shots": [{"id": "s1", "order": 0, "durationSec": 4.0, "characterIds": [], "visualPrompt": "x", "motionPrompt": ""}]}
+    spec = await commit_spec("p1", "drama", bible, shot_list=shot_list)
+    await approve_spec(spec.id)
+    run = await start_run(spec.id)
+
+    with pytest.raises(WorkflowError):
+        await resume_run(run["id"], "reason")
+
+    # 空 reason 也被拒
+    await dispose_engine()
