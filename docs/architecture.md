@@ -12,6 +12,7 @@
 > 5. 开源：公开 Web 版源码与 Windows x64 exe，不运营在线服务、不做托管部署
 > 6. 基础 TTS 旁白为 P0；声音高级能力（克隆/lip-sync/时长自适应/情绪）搁置后续补；桌面包不做体积/功能限制
 > 7. **双产线必备**：AI 生成剧本 → 生成动漫；AI 生成剧本 → 生成短剧。共享上游，分叉下游
+> 8. **系列/剧集层级**：Series → Episode → VideoProject 三级结构，角色/场景/画风真相上提到系列级，跨集复用视觉锚点
 
 ---
 
@@ -151,6 +152,18 @@ StoryBible (vN)  ──注入──>  KeyframeSpec (每镜)  ──锚定──>
 - 契约以 Pydantic / OpenAPI 为源头，TS 侧用 Zod 镜像定义，M0 阶段手工同步，后续可由 OpenAPI 生成。
 - 桌面包不限制体积，可内置 Python 运行时与后续模型权重。
 
+### ADR-9：系列/剧集层级（跨集一致性根）
+
+**决策**：在 `VideoProject`（单集）之上增加 `Series → Episode → VideoProject` 三级结构。角色、场景、画风真相上提到 `Series` 级共享；`StoryBible` 通过 `seriesId` 挂靠系列，跨集复用同一份视觉锚点。
+
+**理由**：短剧/漫剧的真实形态是「几十集连续剧」，核心痛点不是单集产出，而是「第 1 集与第 50 集主角长得一样」。单集工作台无法解决跨集一致性，必须有一个高于单集的容器承载资产复用。
+
+**规则**：
+- `Series` 持有全系列统一画风 `style` 与角色/场景/道具资产库（`Prop`）。
+- `StoryBible.seriesId` 指向系列；同系列内 `characters` / `locations` 的 `referenceImageUrl`（三视图/身份板/场景参考图）跨集复用，不逐集重抽。
+- `Episode` 关联一个 `VideoProject`，记录集数、梗概与状态；同一系列的剧集共享上游视觉锚点，仅分镜（ShotList / PanelScript）逐集独立。
+- 供应商字段、成本账本仍按集（`WorkflowRun`）记账，不进 `Series`。
+
 ---
 
 ## 3. 分层架构
@@ -214,25 +227,31 @@ StoryBible (vN)  ──注入──>  KeyframeSpec (每镜)  ──锚定──>
 
 | 实体 | 关键字段 | 说明 |
 |------|----------|------|
-| `VideoProject` | `id, sourceText, status, currentSpecVersionId, budgetLimit?, userSettingsId` | 产线根实体；`budgetLimit` 可空，用户自设 |
-| `StoryBible` | `id, projectId, version, characters[], locations[], style, constraints, approvedAt, supersededById` | 人物/场景/画风约束，全局唯一真相 |
+| `Series` | `id, title, genre, style, status` | 系列顶层容器；全系列统一画风，角色/场景/道具资产库 |
+| `Episode` | `id, seriesId, index, title, synopsis, projectId, status` | 系列下的一集，关联一个 `VideoProject` |
+| `Prop` | `id, seriesId, kind(prop\|costume\|scene\|vehicle\|other), name, description, referenceImageUrl, tags[]` | 跨集复用的道具/服装/场景/载具资产 |
+| `VideoProject` | `id, sourceText, status, currentSpecVersionId, budgetLimit?, userSettingsId` | 产线根实体（单集）；`budgetLimit` 可空，用户自设 |
+| `SpecVersion` | `id, projectId, version, kind, storyBibleJson, shotListJson?, panelScriptJson?, status, approvedAt, supersededById` | 不可变规格快照容器；StoryBible + 对应分镜的固化版本 |
+| `StoryBible` | `id, projectId, seriesId?, version, characters[], locations[], style, constraints, approvedAt, supersededById` | 人物/场景/画风约束，全局唯一真相；`seriesId` 挂靠系列跨集复用 |
 | `ShotList` | `id, projectId, bibleVersionId, version, shots[]` | 分镜表快照 |
-| `Shot` | `id, shotListId, order, durationSec, location, characters[], visualPrompt, motionPrompt, audioCue` | 单镜规格 |
-| `Keyframe` | `id, shotId, version, prompt, refImages[], url, protocolId, modelId, qcResult, approvedAt, supersededById` | 关键帧图片，多版本 |
+| `Shot` | `id, shotListId, order, durationSec, location, characters[], visualPrompt, motionPrompt, audioCue, shotSize, cameraMovement, hook, emotion, sourceShotId, approvedKeyframeVersionId` | 单镜规格；`shotSize/cameraMovement/hook/emotion` 为结构化分镜维度，`sourceShotId` 保追溯链，`approvedKeyframeVersionId` 指向已批关键帧 |
+| `PanelScript` | `id, projectId, bibleVersionId, version, readingDirection, pageSize, pages[]` | 动漫分格脚本快照（与 ShotList 分叉，ADR-7） |
+| `Keyframe` | `id, shotId, version, prompt, refImages[], url, protocolId, modelId, qcResult, approvedAt, supersededById, inpaintJobId?` | 关键帧图片，多版本；`inpaintJobId` 记录局部重绘作业（P1） |
 | `KeyframeApproval` | `id, keyframeId, shotId, decision, decidedAt` | 逐镜强制审批记录 |
 | `VideoClip` | `id, shotId, keyframeId, version, jobId, protocolId, modelId, url, durationSec, qcResult, supersededById` | 视频片段 |
-| `RenderJob` | `id, projectId, timelineSpec, outputUrl` | 短剧视频合成任务 |
-| `MangaPage` | `id, projectId, index, layoutSpec, status` | 漫画页，含分格布局 JSON |
-| `MangaPanel` | `id, pageId, order, shape, visualPrompt, bubbleText[], imageUrl, approvedAt, supersededById` | 漫画画格，逐格确认 |
-| `MangaRenderJob` | `id, projectId, outputUrl, format(png\|pdf), status` | 页面排版导出任务 |
-| `WorkflowRun` | `id, projectId, specVersionId, status, currentStage, checkpointRef` | 一次产线运行，绑定不可变规格快照 |
+| `RenderJob` | `id, projectId, kind(video\|manga), status, outputUrl` | 合成/排版导出任务（短剧 `video` + 动漫 `manga` 合并一个实体） |
+| `MangaPage` | `id, projectId, index, panels[], layoutSpec, status` | 漫画页，含分格布局 JSON |
+| `MangaPanel` | `id, pageId, order, shape, visualPrompt, bubbleText[], imageUrl, approvedAt` | 漫画画格，逐格确认；重绘走「新建 + 旧格标废弃」，不保留多版本 |
+| `WorkflowRun` | `id, projectId, kind(drama\|manga), specVersionId, status, currentStage, checkpointRef` | 一次产线运行，绑定不可变规格快照 |
 | `WorkflowEvent` | `id, runId, type, payload, idempotencyKey, createdAt` | append-only 事件 |
-| `CostLedger` | `id, runId, shotId?, kind, estimated, actual, currency, createdAt` | 消耗账本（非计费） |
+| `CostLedger` | `id, runId, projectId, shotId?, kind, estimated, actual, currency, createdAt` | 消耗账本（非计费） |
 | `ModelProtocol` | `id, name, mode(builtin\|custom), baseUrl, authScheme, requestMapping, responseMapping, capabilities, pricing` | 协议预设或用户自定义 |
 | `UserCredential` | `id, protocolId, apiKeyRef, modelId, createdAt` | 用户自带 Key 的引用（加密存储，不明文落库） |
 
+> **实现状态**：M0 已在 Python `models.py` 落库的表为 `VideoProject / WorkflowRun / WorkflowEvent / CostLedger / ModelProtocol / UserCredential / SpecVersion / Keyframe / VideoClip / MangaPage / MangaPanel / GenerationJob / Series / Episode / Prop`。`KeyframeApproval` 与 `RenderJob` 为设计实体，随 M2/M4 落库；`StoryBible / ShotList / Shot / PanelScript` 作为 `SpecVersion` 内的 JSON 快照承载（非独立表）。`Series / Episode / Prop` 已落库，系列化生产能力（`prd.md` FR-12）随 M6 实现。**规格 JSON 快照在落库前经 `modules/spec/service.py` 的 Pydantic 契约强校验**（`validate_story_bible` / `validate_shot_list` / `validate_panel_script`），`Shot` 的结构化字段不再退化为自由态。
+
 **不变量**：
-- `VideoClip.keyframeId` 必须指向一个已通过 `KeyframeApproval` 的关键帧（ADR-3）。
+- `VideoClip.keyframeId` 必须指向一个已通过 `KeyframeApproval` 的关键帧（ADR-3）；等价地，`Shot.approvedKeyframeVersionId` 必须已获批。
 - `WorkflowRun.specVersionId` 一旦创建不可变；规格更新必须新建 run。
 - `UserCredential.apiKeyRef` 只存密钥引用（如环境变量名或加密后的密文），事件与日志中不得出现明文。
 - `MangaPanel` 必须逐格确认后才进入页面排版；`VideoClip` 必须逐镜确认关键帧后才进入视频阶段。两条产线的审批门互不替代。
@@ -241,46 +260,54 @@ StoryBible (vN)  ──注入──>  KeyframeSpec (每镜)  ──锚定──>
 
 ## 5. 状态机与阶段流转
 
+共享上游统一，进入产线后按 `WorkflowRun.kind`（`drama` / `manga`）分叉为两条独立状态链（ADR-7）。两条产线的审批门互不替代。
+
 ```
 DRAFTING ──提交规格──> SPEC_READY ──人工确认──> SPEC_APPROVED
                                                     │
-                                             启动 WorkflowRun
+                                           启动 WorkflowRun
+                                          kind = drama | manga
                                                     │
-                                    KEYFRAMING（每镜并行生成）
-                                                    │
-                           ┌────────────────────────┴────────────────────────┐
-                           │  逐镜 WAITING_KEYFRAME_APPROVAL（强制人工门）      │
-                           │  ├─ 通过 → 该镜进入视频阶段                       │
-                           │  └─ 驳回 → 重绘（≤3 次）→ 再次逐镜确认             │
-                           └────────────────────────┬────────────────────────┘
-                                              KEYFRAMES_APPROVED
-                                                    │
-                                    VIDEO_GENERATING（每镜并行）
-                                                    │
-                                              CLIPS_QC
-                                         ┌──────────┴──────────┐
-                                    重试≤2次              通过/放弃
-                                         └──────────┬──────────┘
-                                              CLIPS_APPROVED
-                                                    │
-                                              COMPOSING
-                                                    │
-                                              COMPLETED
+              ┌─────────────────────────────────────┴─────────────────────────────────────┐
+              │ drama（短剧）                          manga（动漫）                        │
+              ▼                                                                    ▼
+        KEYFRAMING（每镜并行生成）                                       PANEL_GENERATING（每格并行生成）
+              │                                                                    │
+              ▼                                                                    ▼
+   WAITING_KEYFRAME_APPROVAL（逐镜强制门）                            WAITING_PANEL_APPROVAL（逐格强制门）
+     ├─ 通过 → 该镜进入视频阶段                                            ├─ 通过 → 该格进入页面排版
+     └─ 驳回 → 重绘（≤3 次）→ 再次逐镜确认                                 └─ 驳回 → 重绘（≤3 次）→ 再次逐格确认
+              │                                                                    │
+              ▼                                                                    ▼
+        VIDEO_GENERATING（每镜并行）                                      LAYOUT_RENDERING（气泡排版 + PNG/PDF 导出）
+              │                                                                    │
+              ▼                                                                    ▼
+          CLIPS_QC                                                        COMPLETED
+     ┌────────┴────────┐
+  重试≤2次         通过/放弃
+     └────────┬────────┘
+              ▼
+        COMPOSING（合成 + 字幕 + TTS 旁白）
+              │
+              ▼
+          COMPLETED
 ```
 
-**旁路状态**：`WAITING_APPROVAL`（规格/片段审批）、`WAITING_RECOVERY`（失败待显式恢复）、`CANCELLED`、`FAILED`。
+**旁路状态**：`WAITING_RECOVERY`（失败待显式恢复）、`CANCELLED`、`FAILED`。
 
-| 阶段 | 进入条件 | 产物 | 人工门 | 失败处理 |
-|------|----------|------|--------|----------|
-| `DRAFTING` | 用户进入创作对话 | StoryBible + ShotList 草稿 | 用户确认 | 材料不足 → 提示补全，不静默降级 |
-| `SPEC_READY` | 快照已写 | 冻结的 `specVersionId` | 规格确认 | 驳回 → 回到 DRAFTING |
-| `KEYFRAMING` | 规格已确认 | 每镜 Keyframe（多版本） | **逐镜强制确认** | 生成失败/QC 不过 → 最多 3 次重绘；仍失败标记需人工 |
-| `VIDEO_GENERATING` | 该镜关键帧已逐镜确认 | 每镜 VideoClip | 片段审核 | 失败/QC 不过 → 最多 2 次重试；仍失败发信号回对话 |
-| `COMPOSING` | 所有片段已批准 | 成片 mp4 + 字幕 | 发布前确认 | ffmpeg 失败 → 保留时间轴，可单独重跑合成 |
-| `COMPLETED` | 成片产出 | 成片 + 消耗审计报告 | — | — |
+| 阶段 | 产线 | 进入条件 | 产物 | 人工门 | 失败处理 |
+|------|------|----------|------|--------|----------|
+| `DRAFTING` | 共享 | 用户进入创作对话 | StoryBible + ShotList / PanelScript 草稿 | 用户确认 | 材料不足 → 提示补全，不静默降级 |
+| `SPEC_READY` | 共享 | 快照已写 | 冻结的 `specVersionId` | 规格确认 | 驳回 → 回到 DRAFTING |
+| `KEYFRAMING` | 短剧 | 规格已确认 | 每镜 Keyframe（多版本） | **逐镜强制确认** | 生成失败/QC 不过 → 最多 3 次重绘；仍失败标记需人工 |
+| `PANEL_GENERATING` | 动漫 | 规格已确认 | 每格 MangaPanel（图片） | **逐格强制确认** | 生成失败 → 最多 3 次重绘；仍失败标记需人工 |
+| `VIDEO_GENERATING` | 短剧 | 该镜关键帧已逐镜确认 | 每镜 VideoClip | 片段审核 | 失败/QC 不过 → 最多 2 次重试；仍失败发信号回对话 |
+| `LAYOUT_RENDERING` | 动漫 | 所有画格已逐格确认 | 气泡排版 + PNG/PDF | 发布前确认 | 排版失败 → 保留布局，可单独重跑导出 |
+| `COMPOSING` | 短剧 | 所有片段已批准 | 成片 mp4 + 字幕 + 旁白 | 发布前确认 | ffmpeg 失败 → 保留时间轴，可单独重跑合成 |
+| `COMPLETED` | 共享 | 成片/页面产出 | 成片 + 消耗审计报告（或页面/PDF） | — | — |
 
 **硬规则**：
-- 逐镜审批是强制门，工作流不接受批量跳过；未获批准的镜头不得创建视频任务。
+- 逐镜（短剧）与逐格（动漫）审批都是强制门，工作流不接受批量跳过；未获批准不得进入下一阶段。
 - 局部质量问题不得自动升级为整条产线失败；有可用产物时降级为「质量债」继续。
 - 只有明确的重规划指令、无可用产物、运行安全/数据完整性问题才暂停整条产线。
 - 人工暂停只能通过显式信号恢复；后台轮询不得清除 `WAITING_RECOVERY`。
@@ -292,9 +319,9 @@ DRAFTING ──提交规格──> SPEC_READY ──人工确认──> SPEC_APP
 ### 6.1 对话收敛 → 规格提交
 
 1. 用户在对话中改剧本、聊分镜（ReAct，设 `recursion_limit` / token 预算，不无限闲聊）。
-2. LLM 按 Pydantic schema 输出 `StoryBible` + `ShotList`（Python worker 侧）；校验失败走 JSON repair，不用关键词兜底。
+2. LLM 按 Pydantic schema 输出 `StoryBible` + 分镜（短剧 `ShotList` / 动漫 `PanelScript`，按产线二选一；Python worker 侧）；校验失败走 JSON repair，不用关键词兜底。
 3. 展示结构化规格摘要；用户确认后写入不可变快照。
-4. 工作流收到 `StartRun(specVersionId)`，创建 `WorkflowRun`。
+4. 工作流收到 `StartRun(specVersionId)`，创建 `WorkflowRun`（`kind` 决定下游分叉）。
 
 ### 6.2 关键帧生成 + 逐镜强制确认
 
@@ -312,6 +339,15 @@ DRAFTING ──提交规格──> SPEC_READY ──人工确认──> SPEC_APP
 4. QC：时长、黑帧、解码失败、明显破损；不通过则有限重试（≤2 次）。
 5. 人工审核片段；驳回则发信号回对话，用户调整提示词后 `resume`。
 6. 全部通过 → `ComposerPort` 按时间轴合成：拼接、转场、字幕 → 成片 + 消耗审计报告。
+
+### 6.4 动漫分格生成 + 逐格确认 + 排版导出
+
+1. 从已确认的 `StoryBible` 生成 `PanelScript`：分页、分格形状、阅读顺序（`PanelScriptNode`）。
+2. 每格一个并行分支：`PanelPromptNode` 注入 `StoryBible` + 角色设计稿 + 场景参考图。
+3. `ImagePort.estimateCost()` → 用户预算校验（若设） → `submit()` → `poll()` → 落库。
+4. 图片 QC：尺寸/格式/明显失败校验；不通过则预算内重绘（≤3 次）。
+5. **逐格确认**：用户逐张批准；未确认画格停在 `WAITING_PANEL_APPROVAL`，审批记录写入。
+6. 全部通过 → `LayoutPort.composePages()` 叠加气泡与文字、页面排版 → PNG / PDF 导出 + 消耗审计报告。
 
 ---
 
@@ -337,6 +373,8 @@ interface ProtocolDescriptor {
     nativeAudio?: boolean;              // 是否原生产音
     supportsAudioInput?: boolean;       // 是否可带入自定义音频
     supportsVoiceCloning?: boolean;     // 声音克隆（搁置，字段保留）
+    supportsInpainting?: boolean;       // 局部重绘（修补穿帮细节，不整张重抽）
+    supportsOutpainting?: boolean;      // 扩图（补背景/改变画幅）
   };
   pricing?: {
     costPerImage?: number;
@@ -409,7 +447,27 @@ interface LayoutPort {
     pageSize: 'a4' | 'webtoon';
     readingDirection: 'ltr' | 'rtl' | 'vertical';
     format: 'png' | 'pdf';
-  }): Promise<{ outputUrl: string }>;
+    idemKey: string;            // 幂等键
+  }): Promise<{ outputUrl: string; format: 'png' | 'pdf' }>;
+}
+```
+
+**Inpaint Port（局部重绘，P1；修补穿帮细节）**：
+
+> 关键帧/画格「脸崩了但动作好」「手指/配饰出错」时，框选局部重绘，避免整张重抽、省成本。能力由 `capabilities.supportsInpainting` 声明，不支持时降级为整图重绘并记录。
+
+```ts
+interface InpaintPort extends GenerationPort<InpaintRequest, GenerationJob> {
+  inpaint(req: {
+    sourceImageUrl: string;   // 原图（已生成的关键帧/画格）
+    maskImageUrl: string;     // 遮罩图（白=重画区域，黑=保留）
+    prompt: string;           // 重绘内容描述
+    negativePrompt?: string;
+    maskMode: 'replace' | 'expand';  // replace=局部重绘，expand=扩图
+    strength?: number;        // 重绘强度 0~1，控制保留程度
+    refImages?: string[];
+    idemKey: string;
+  }): Promise<GenerationJob>;
 }
 ```
 
@@ -418,8 +476,10 @@ interface LayoutPort {
 ```
 StartRun(specVersionId)
 ApproveSpec(runId)
-ApproveKeyframe(runId, shotId, keyframeId)   // 逐镜强制，单镜调用
+ApproveKeyframe(runId, shotId, keyframeId)   // 逐镜强制，单镜调用（短剧）
 RejectKeyframe(runId, shotId, reason)
+ApprovePanel(runId, pageId, panelId)         // 逐格强制，单格调用（动漫）
+RejectPanel(runId, panelId, reason)
 ApproveClip(runId, shotId)
 RejectClip(runId, shotId, reason)
 SetBudget(runId, limit)                      // 用户自设，可空
@@ -433,6 +493,7 @@ ResumeFromRecovery(runId)                    // 仅显式调用可清除 WAITING
 spec.committed / spec.approved
 keyframe.submitted / keyframe.completed / keyframe.failed
 keyframe.approval_requested / keyframe.approved / keyframe.rejected
+panel.submitted / panel.completed / panel.approval_requested / panel.approved / panel.rejected
 video.submitted / video.completed / video.failed / video.qc_passed / video.qc_failed
 clip.approval_requested / clip.approved / clip.rejected
 budget.estimated / budget.exceeded
@@ -452,12 +513,14 @@ run.completed / run.failed / run.cancelled
 - 锚点链：角色设计稿 → 关键帧 → 视频参考图。
 - location 先做同名归一，再生成场景参考图。
 - 禁止各镜头独立生成角色外观描述。
+- **系列级复用（ADR-9）**：同系列的 `characters` / `locations` 参考图（三视图/身份板/场景参考图）跨集复用，不逐集重抽；`Prop` 资产库提供道具/服装/场景/载具的可复用参考。
 
 ### 8.2 重试预算
 
 | 步骤 | 最大重试 | 超出后行为 |
 |------|----------|------------|
 | 关键帧生成 | 3 次 | 标记需人工，不阻塞其他镜头 |
+| 局部重绘（Inpainting） | 3 次 | 回退为整图重绘或标记需人工（P1） |
 | 视频生成 | 2 次 | 发信号回对话，等待用户决策 |
 | 合成 | 2 次 | 保留时间轴，人工介入 |
 

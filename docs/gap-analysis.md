@@ -1,8 +1,10 @@
 # 技术栈能力差距分析：调研结论 vs 已定技术栈
 
-> 日期：2026-12-03
+> 日期：2026-12-03（**已闭环，2026-12-04 归档**）
 > 关联：`architecture.md`、`prd.md`、`tech-stack.md`、`research/generation-technical-notes.md`
 > 目的：逐项核对调研出的能力是否已被当前技术栈覆盖，找出缺口并给出补齐方案
+>
+> ⚠️ **本文为编写时点的快照，其中 G1–G6 缺口与第 4 节契约补丁已全部并入 `architecture.md` §4/§7，结论「动漫需补分格排版层」已过时**——`LayoutPort` / `MangaPage` / `MangaPanel` 已补入架构。后续以 `architecture.md` 为唯一真源，本文仅作决策留档，不再更新。
 
 ---
 

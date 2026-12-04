@@ -9,6 +9,13 @@ from app.config import Settings
 from app.db import dispose_engine, init_engine, init_schema
 from app.main import create_app
 from app.contracts.protocols import ImageGenerationRequest, ProtocolDescriptor
+from app.contracts.spec import Shot, ShotList, Series, StoryBible
+from app.modules.spec.service import (
+    SpecValidationError,
+    validate_panel_script,
+    validate_shot_list,
+    validate_story_bible,
+)
 
 
 @pytest.fixture
@@ -56,6 +63,41 @@ async def test_submit_poll_idempotent(client):
 
 
 @pytest.mark.asyncio
+async def test_inpaint_submit_poll(client):
+    """Inpainting 冒烟链路：submit → poll 幂等。"""
+    payload = {
+        "sourceImageUrl": "mock://asset/keyframe-1",
+        "maskImageUrl": "mock://asset/mask-1",
+        "prompt": "修复左手",
+        "maskMode": "replace",
+        "idemKey": "inpaint-1",
+    }
+    r = await client.post("/mock/inpaint/submit", json=payload)
+    assert r.status_code == 202
+    job_id = r.json()["jobId"]
+    assert job_id.startswith("mock:inpaint:")
+
+    p = await client.get(f"/mock/jobs/{job_id}")
+    assert p.json()["status"] == "running"
+    p2 = await client.get(f"/mock/jobs/{job_id}")
+    assert p2.json()["status"] == "done"
+
+
+@pytest.mark.asyncio
+async def test_inpaint_rejects_bad_mask_mode(client):
+    """非法 maskMode 被 Pydantic 严格拒绝。"""
+    payload = {
+        "sourceImageUrl": "mock://asset/keyframe-1",
+        "maskImageUrl": "mock://asset/mask-1",
+        "prompt": "修复",
+        "maskMode": "not_a_mode",
+        "idemKey": "inpaint-2",
+    }
+    r = await client.post("/mock/inpaint/submit", json=payload)
+    assert r.status_code == 422
+
+
+@pytest.mark.asyncio
 async def test_contract_rejects_extra_and_accepts_camel(client):
     # extra 字段被拒（strict）
     with pytest.raises(Exception):
@@ -97,3 +139,160 @@ async def test_protocols_builtin_and_custom(client):
     assert r3.status_code == 404
     r4 = await client.delete("/protocols/custom-x")
     assert r4.status_code == 204
+
+
+@pytest.mark.asyncio
+async def test_shot_structured_fields_and_traceability():
+    """Shot 结构化分镜字段 + 追溯链/逐镜门（ADR-2/ADR-3）。"""
+    shot = Shot.model_validate({
+        "id": "s1",
+        "order": 0,
+        "durationSec": 4.0,
+        "locationId": "loc-1",
+        "characterIds": ["c1"],
+        "visualPrompt": "仰拍特写",
+        "motionPrompt": "缓慢推近",
+        "shotSize": "close_up",
+        "cameraMovement": "push_in",
+        "hook": "cliffhanger",
+        "emotion": "惊愕",
+        "sourceShotId": "src-1",
+        "approvedKeyframeVersionId": None,
+    })
+    assert shot.shot_size == "close_up"
+    assert shot.camera_movement == "push_in"
+    assert shot.hook == "cliffhanger"
+    assert shot.emotion == "惊愕"
+    assert shot.source_shot_id == "src-1"
+    assert shot.approved_keyframe_version_id is None
+    # camelCase 序列化对齐 Zod 镜像
+    dumped = shot.model_dump(by_alias=True)
+    assert dumped["shotSize"] == "close_up"
+    assert dumped["sourceShotId"] == "src-1"
+
+
+@pytest.mark.asyncio
+async def test_series_episode_prop_roundtrip():
+    """系列/剧集/资产库契约（ADR-9）往返无损。"""
+    series = Series.model_validate({
+        "id": "series-1",
+        "title": "霸道总裁",
+        "genre": "drama",
+        "style": "国风",
+        "status": "producing",
+        "createdAt": "2026-12-04T00:00:00Z",
+        "updatedAt": "2026-12-04T00:00:00Z",
+    })
+    assert series.model_dump(by_alias=True)["style"] == "国风"
+
+    bible = StoryBible.model_validate({
+        "id": "b1",
+        "projectId": "p1",
+        "seriesId": "series-1",
+        "version": 1,
+        "logline": "log",
+        "genre": "drama",
+        "style": "国风",
+        "characters": [],
+        "locations": [],
+        "constraints": [],
+    })
+    assert bible.series_id == "series-1"
+
+
+@pytest.mark.asyncio
+async def test_shot_rejects_bad_enum():
+    """非法景别/运镜/卡点被严格拒绝。"""
+    with pytest.raises(Exception):
+        Shot.model_validate({
+            "id": "s1",
+            "order": 0,
+            "durationSec": 4.0,
+            "characterIds": [],
+            "visualPrompt": "x",
+            "motionPrompt": "x",
+            "shotSize": "not_a_size",
+        })
+    with pytest.raises(Exception):
+        Shot.model_validate({
+            "id": "s1",
+            "order": 0,
+            "durationSec": 4.0,
+            "characterIds": [],
+            "visualPrompt": "x",
+            "motionPrompt": "x",
+            "hook": "not_a_hook",
+        })
+
+
+@pytest.mark.asyncio
+async def test_spec_service_validates_shot_structured_fields():
+    """落库前校验：Shot 结构化字段合法则通过，非法景别/卡点被拒。"""
+    valid = {
+        "id": "sl1",
+        "projectId": "p1",
+        "bibleVersionId": "b1",
+        "version": 1,
+        "shots": [{
+            "id": "s1",
+            "order": 0,
+            "durationSec": 4.0,
+            "characterIds": ["c1"],
+            "visualPrompt": "仰拍特写",
+            "motionPrompt": "缓慢推近",
+            "shotSize": "close_up",
+            "cameraMovement": "push_in",
+            "hook": "cliffhanger",
+            "emotion": "惊愕",
+            "sourceShotId": "src-1",
+        }],
+    }
+    shot_list = validate_shot_list(valid)
+    assert shot_list.shots[0].shot_size == "close_up"
+    assert shot_list.shots[0].source_shot_id == "src-1"
+
+    bad = dict(valid)
+    bad["shots"] = [{**valid["shots"][0], "shotSize": "not_a_size"}]
+    with pytest.raises(SpecValidationError):
+        validate_shot_list(bad)
+
+
+@pytest.mark.asyncio
+async def test_spec_service_validates_story_bible_and_panel():
+    """落库前校验：StoryBible 与 PanelScript 均强校验。"""
+    bible = {
+        "id": "b1",
+        "projectId": "p1",
+        "seriesId": "series-1",
+        "version": 1,
+        "logline": "log",
+        "genre": "drama",
+        "style": "国风",
+        "characters": [],
+        "locations": [],
+        "constraints": [],
+    }
+    assert validate_story_bible(bible).series_id == "series-1"
+
+    panel = {
+        "id": "ps1",
+        "projectId": "p1",
+        "bibleVersionId": "b1",
+        "version": 1,
+        "readingDirection": "rtl",
+        "pageSize": "a4",
+        "pages": [{
+            "id": "pg1",
+            "projectId": "p1",
+            "index": 0,
+            "panels": [{
+                "id": "mp1",
+                "order": 0,
+                "shape": "rect",
+                "visualPrompt": "特写",
+                "bubbleText": ["台词"],
+            }],
+            "layoutSpec": {},
+        }],
+    }
+    assert validate_panel_script(panel).pages[0].panels[0].shape == "rect"

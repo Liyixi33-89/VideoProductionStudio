@@ -97,7 +97,7 @@ client/
   src/app/          # 路由与布局
   src/features/
     chat/           # 对话改剧本、规格讨论
-    spec/           # StoryBible / ShotList 预览与确认
+    spec/           # StoryBible / ShotList / PanelScript 预览与确认
     keyframe/       # 逐镜确认网格（核心交互）
     video/          # 片段预览、质检结果、驳回
     render/         # 成片与消耗报告
@@ -141,7 +141,7 @@ worker/                    # 【Python AI worker】FastAPI + LangGraph + SQLAlch
     config.py / db.py / models.py
     prompting/      # Prompt Registry
     modules/
-      spec/         # 对话收敛、StoryBible、ShotList、版本快照
+      spec/         # 对话收敛、StoryBible、ShotList / PanelScript、版本快照
       keyframe/     # 关键帧生成、QC、逐镜审批
       video/        # 视频编排、QC、片段审批
       render/       # ffmpeg 合成、字幕

@@ -28,9 +28,11 @@
 
 - [x] pnpm workspace 骨架 + TS 镜像契约（`shared/`）
 - [x] Python worker：Pydantic 契约、SQLAlchemy SQLite 模型、协议注册表、Prompt Registry
-- [x] mock 生成端口：`submit` 幂等落库、`poll` 状态机（`pending → running → done`）
-- [x] TS 网关代理 worker；Prisma 已移除
-- [x] `pytest` 4 项通过 + `pnpm typecheck` 通过 + 端到端冒烟通过
+- [x] mock 生成端口：`submit` 幂等落库、`poll` 状态机（`pending → running → done`），含 image/video/tts/inpaint/layout
+- [x] TS 网关代理 worker + Zod 契约校验；Prisma 已移除
+- [x] 系列/剧集层级（ADR-9）+ 智能分镜结构化字段 + Inpainting 端口（契约双端对齐）
+- [x] 规格落库强校验（`modules/spec/service.py`）
+- [x] `pytest` 11 项通过 + `pnpm typecheck` 通过 + 端到端冒烟通过
 - [ ] M1：对话收敛 + 规格快照
 - [ ] M2–M4：关键帧/逐格生成、视频编排、合成与排版导出
 - [ ] desktop：Electron 壳拉起网关与 worker
@@ -40,8 +42,11 @@
 需要 Node ≥22、pnpm ≥9、Python 3.11、uv。
 
 ```bash
-# 安装依赖
+# 安装依赖（TS 侧）
 pnpm install
+
+# 安装依赖（Python worker 侧，uv 管理）
+uv sync --project worker --extra dev
 
 # 终端 1：Python worker（:4101）
 pnpm dev:worker
@@ -67,7 +72,8 @@ curl http://127.0.0.1:4100/mock/jobs/mock:image:demo-1
 测试：
 
 ```bash
-pnpm test:all     # TS typecheck + pytest
+pnpm test:all        # TS typecheck + worker pytest（uv 环境）
+pnpm test:worker     # 仅 Python worker 测试（11 项）
 ```
 
 ## 仓库结构

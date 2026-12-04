@@ -9,11 +9,11 @@
   },
   "scripts": {
     "dev": "pnpm --filter @vps/server dev",
-    "dev:worker": "python -m uvicorn app.main:create_app --app-dir worker --factory --reload --port 4101",
+    "dev:worker": "uv run --directory worker python -m uvicorn app.main:create_app --factory --reload --port 4101",
     "build": "pnpm --filter @vps/shared build && pnpm --filter @vps/server build",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test && pnpm test:worker",
-    "test:worker": "python -m pytest -q worker/tests",
+    "test:worker": "uv run --directory worker --extra dev python -m pytest -q",
     "test:all": "pnpm typecheck && pnpm test"
   },
   "devDependencies": {
