@@ -51,6 +51,11 @@ function spawnGateway(): ChildProcess {
 
 function spawnWorker(): ChildProcess {
   const workerDir = path.resolve(__dirname, '../../worker');
+  // 桌面版 SQLite 落 Electron 用户数据目录，避免写入应用安装目录（只读/污染问题）。
+  const userDataDir = app.getPath('userData');
+  const dbPath = process.env.WORKER_DATABASE_URL
+    ? process.env.WORKER_DATABASE_URL
+    : `sqlite+aiosqlite:///${path.join(userDataDir, 'vps.db').replace(/\\/g, '/')}`;
   // uv run 管理 Python 环境；--directory 定位 pyproject.toml
   const child = spawn('uv', ['run', '--directory', workerDir, 'python', '-m', 'uvicorn', 'app.main:create_app', '--factory', '--port', String(WORKER_PORT)], {
     cwd: workerDir,
@@ -58,8 +63,7 @@ function spawnWorker(): ChildProcess {
       ...process.env,
       WORKER_HOST: '127.0.0.1',
       WORKER_PORT: String(WORKER_PORT),
-      // 桌面默认 SQLite 落用户数据目录；此处沿用 worker 默认 data/ 相对路径
-      WORKER_DATABASE_URL: process.env.WORKER_DATABASE_URL ?? 'sqlite+aiosqlite:///./data/dev.db',
+      WORKER_DATABASE_URL: dbPath,
     },
     stdio: 'inherit',
   });
