@@ -113,6 +113,75 @@ export interface BudgetView {
   exceeded: boolean;
 }
 
+// ---------- M6 系列化生产 ----------
+
+export interface SeriesView {
+  id: string;
+  title: string;
+  genre: string;
+  style: string;
+  status: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EpisodeView {
+  id: string;
+  seriesId: string;
+  index: number;
+  title: string;
+  synopsis: string;
+  projectId: string;
+  status: string;
+}
+
+export interface PropView {
+  id: string;
+  seriesId: string;
+  kind: string;
+  name: string;
+  description: string;
+  referenceImageUrl: string | null;
+  tags: string[];
+}
+
+export interface VisualStyleView {
+  id: string;
+  name: string;
+  kind: string;
+  description: string;
+  promptPrefix: string;
+  negativePrompt: string | null;
+  builtin: boolean;
+}
+
+export interface SeriesDetail extends SeriesView {
+  episodes: EpisodeView[];
+  props: PropView[];
+}
+
+export interface ReuseContext {
+  seriesId: string;
+  style: string;
+  promptPrefix: string | null;
+  negativePrompt: string | null;
+  specId: string | null;
+  characters: Array<Record<string, unknown>>;
+  locations: Array<Record<string, unknown>>;
+  characterAssets: Array<{ characterId: string; kind: string; imageUrl: string | null }>;
+  props: PropView[];
+}
+
+export interface BatchResult extends EpisodeView {
+  action?: string;
+  reason?: string;
+  runId?: string;
+  specId?: string | null;
+  runStatus?: string | null;
+  outputs?: Array<{ renderJobId: string; kind: string; status: string; outputUrl: string | null }>;
+  totalCost?: number;
+}
+
 // ---------- M5 恢复语义：运行记录 ----------
 
 export interface RunView {
@@ -272,5 +341,49 @@ export const api = {
     request<RunView>(`/runs/${encodeURIComponent(runId)}/resume`, {
       method: 'POST',
       body: jsonBody({ reason }),
+    }),
+
+  // ---------- M6 系列化生产 ----------
+  listStyles: () => request<{ items: VisualStyleView[] }>('/styles'),
+
+  listSeries: () => request<{ items: SeriesView[] }>('/series'),
+
+  createSeries: (input: { title: string; genre: string; style: string }) =>
+    request<SeriesView>('/series', { method: 'POST', body: jsonBody(input) }),
+
+  getSeries: (seriesId: string) =>
+    request<SeriesDetail>(`/series/${encodeURIComponent(seriesId)}`),
+
+  createEpisode: (
+    seriesId: string,
+    input: { index: number; title: string; synopsis: string },
+  ) =>
+    request<EpisodeView>(`/series/${encodeURIComponent(seriesId)}/episodes`, {
+      method: 'POST',
+      body: jsonBody(input),
+    }),
+
+  createProp: (
+    seriesId: string,
+    input: {
+      kind: string;
+      name: string;
+      description: string;
+      referenceImageUrl?: string | null;
+      tags?: string[];
+    },
+  ) =>
+    request<PropView>(`/series/${encodeURIComponent(seriesId)}/props`, {
+      method: 'POST',
+      body: jsonBody(input),
+    }),
+
+  getReuseContext: (seriesId: string) =>
+    request<ReuseContext>(`/series/${encodeURIComponent(seriesId)}/reuse-context`),
+
+  batchSeries: (seriesId: string, action: 'generate' | 'export') =>
+    request<{ items: BatchResult[] }>(`/series/${encodeURIComponent(seriesId)}/batch`, {
+      method: 'POST',
+      body: jsonBody({ action }),
     }),
 };

@@ -73,7 +73,7 @@ export function WorkspacePage() {
       <h1>Video Production Studio 工作台</h1>
       <p style={{ color: '#666' }}>
         M1 骨架：对话收敛 → 规格快照 → 人工确认 ·{' '}
-        <Link to="/settings">设置（自定义模式）</Link> · <Link to="/runs">运行记录</Link>
+        <Link to="/settings">设置（自定义模式）</Link> · <Link to="/runs">运行记录</Link> · <Link to="/series">系列化生产</Link>
       </p>
 
       <div style={{ marginBottom: 16 }}>
