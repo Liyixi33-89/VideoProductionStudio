@@ -263,10 +263,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # ---------- M4 动漫产线 ----------
 
     @app.post("/specs/{spec_id}/panels", status_code=201)
-    async def generate_panels_endpoint(spec_id: str) -> Response:
-        """逐格生成图片（FR-10A.2）。"""
+    async def generate_panels_endpoint(spec_id: str, request: Request) -> Response:
+        """逐格生成图片（FR-10A.2）。
+
+        body 可选：{ protocolId? }；用于判定 ControlNet 能力（P2），空 body 兼容旧行为。
+        """
         try:
-            views = await generate_panels(spec_id)
+            try:
+                payload = await request.json()
+                if not isinstance(payload, dict):
+                    payload = {}
+            except Exception:  # noqa: BLE001 - 空 body 视为默认协议
+                payload = {}
+            views = await generate_panels(spec_id, protocol_id=payload.get("protocolId"))
         except MangaError as exc:
             return JSONResponse(status_code=409, content={"error": "MANGA_ERROR", "details": str(exc)})
         return JSONResponse(status_code=201, content={"items": views})

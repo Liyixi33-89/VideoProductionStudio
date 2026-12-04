@@ -209,6 +209,8 @@ class MangaPanel(Base):
     bubble_position: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # 气泡锚点 {x,y}
     layout_hint: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # 构图留白约束
     ref_images: Mapped[list] = mapped_column(JSON, default=list)  # 角色定妆照锚点（FR-10A.2）
+    control: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # ControlNet：{mode,imageUrl,strength}（P2）
+    effects: Mapped[list] = mapped_column(JSON, default=list)  # 视觉特效贴纸（P2）
     image_url: Mapped[str | None] = mapped_column(String, nullable=True)
     regenerate_mode: Mapped[str | None] = mapped_column(String, nullable=True)  # full | inpaint
     degrade_reason: Mapped[str | None] = mapped_column(String, nullable=True)  # 降级原因（FR-13.3）

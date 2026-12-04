@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from sqlalchemy import select
 
 from ...contracts.protocols import (
+    ImageControl,
     ImageGenerationRequest,
     InpaintRequest,
     LayoutPanel,
@@ -37,6 +38,33 @@ class MangaError(ValueError):
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+# ---------- ControlNet 能力判定（P2） ----------
+
+
+def _control_support(protocol_id: str | None) -> bool:
+    """P2：判断协议是否声明支持 ControlNet。
+
+    未指定 protocolId 时以实际使用的 mock 图像端口能力为准；显式指定时查
+    ProtocolRegistry。未注册或未声明 supportsControlnet 均视为不支持 → 降级并记录。
+    """
+    if protocol_id is None:
+        return mock_image_port.capabilities().supports_controlnet is True
+    descriptor = protocol_registry.get(protocol_id)
+    return descriptor is not None and descriptor.capabilities.supports_controlnet is True
+
+
+def _normalize_control(control: dict | None) -> dict | None:
+    """P2：把画格 control 规范为 camelCase wire 字典；非法枚举直接拒绝。"""
+    if not control:
+        return None
+    return ImageControl.model_validate(control).model_dump(mode="json", by_alias=True)
+
+
+def _merge_degrade_reasons(*reasons: str | None) -> str | None:
+    merged = [r.strip() for r in reasons if r and r.strip()]
+    return "; ".join(merged) if merged else None
 
 
 # ---------- 页漫智能分格（P1） ----------
@@ -101,7 +129,7 @@ def auto_layout(panels: list[dict], page_size: str = "a4", reading_direction: st
     }
 
 
-def _build_panel_prompt(story_bible: dict, panel: dict) -> str:
+def _build_panel_prompt(story_bible: dict, panel: dict, control_supported: bool = True) -> str:
     """FR-10A.2 / FR-12.3：画格提示词 = 画风前缀 + 画风 + 角色锚点 + 视觉描述 + 景别/气泡类型。
 
     与短剧 keyframe 的 _build_prompt 对齐：从 StoryBible 注入本格角色的
@@ -142,6 +170,11 @@ def _build_panel_prompt(story_bible: dict, panel: dict) -> str:
     if hint.get("negativeSpace"):
         parts.append(f"留白要求：{hint['negativeSpace']}")
 
+    # P2：ControlNet 控制仅在协议支持时注入提示词；不支持时由调用方降级并记录
+    control = panel.get("control")
+    if control and control_supported:
+        parts.append(f"控制参考：{control.get('mode', 'sketch')}（草图/骨架/深度控制）")
+
     return "，".join(p for p in parts if p)
 
 
@@ -154,8 +187,11 @@ def _panel_ref_images(story_bible: dict, panel: dict) -> list[str]:
     return [c["referenceImageUrl"] for c in targets if c.get("referenceImageUrl")]
 
 
-async def generate_panels(spec_id: str) -> list[dict]:
-    """逐格生成图片（复用 mock image port，落 MangaPanel）。"""
+async def generate_panels(spec_id: str, protocol_id: str | None = None) -> list[dict]:
+    """逐格生成图片（复用 mock image port，落 MangaPanel）。
+
+    protocolId 可选：用于判定 ControlNet 能力；未指定时以 mock 图像端口声明为准。
+    """
     async with get_session() as session:
         spec = await session.get(SpecVersion, spec_id)
         if spec is None:
@@ -168,6 +204,7 @@ async def generate_panels(spec_id: str) -> list[dict]:
         story_bible = spec.story_bible_json
         pages = spec.panel_script_json.get("pages", [])
         results: list[dict] = []
+        supports_control = _control_support(protocol_id)
 
         for page in pages:
             page_id = page.get("id")
@@ -196,10 +233,21 @@ async def generate_panels(spec_id: str) -> list[dict]:
                 panel_id = panel.get("id")
                 if not panel_id:
                     continue
-                prompt = _build_panel_prompt(story_bible, panel)
+                control = _normalize_control(panel.get("control"))
+                control_degrade = (
+                    None
+                    if not control or supports_control
+                    else f"protocol '{protocol_id or 'default'}' does not support ControlNet; control ignored"
+                )
+                prompt = _build_panel_prompt(story_bible, panel, control_supported=supports_control)
                 ref_images = _panel_ref_images(story_bible, panel)
                 idem_key = f"{spec_id}:{page_id}:{panel_id}:v1"
-                req = _image_request(prompt, ref_images, idem_key)
+                req = _image_request(
+                    prompt,
+                    ref_images,
+                    idem_key,
+                    control=control if supports_control else None,
+                )
                 job = await mock_image_port.submit(req)
                 await mock_image_port.poll(job.job_id)
                 job = await mock_image_port.poll(job.job_id)
@@ -218,6 +266,9 @@ async def generate_panels(spec_id: str) -> list[dict]:
                     bubble_position=panel.get("bubblePosition"),
                     layout_hint=panel.get("layoutHint"),
                     ref_images=ref_images,
+                    control=control,
+                    effects=panel.get("effects") or [],
+                    degrade_reason=control_degrade,
                     image_url=job.result_url,
                     approved_at=None,
                     created_at=_now(),
@@ -280,7 +331,7 @@ async def regenerate_panel(
 
         prompt = panel.visual_prompt
         ref_images = list(panel.ref_images or [])
-        degrade_reason: str | None = None
+        inpaint_degrade: str | None = None
         port = mock_image_port
         mode = "full"
 
@@ -301,13 +352,27 @@ async def regenerate_panel(
                 mode = "inpaint"
             else:
                 # FR-13.3：能力不支持 → 降级整图重绘并记录原因
-                degrade_reason = (
+                inpaint_degrade = (
                     f"protocol '{protocol_id or 'default'}' does not support inpainting; "
                     "fell back to full redraw"
                 )
 
+        # P2：ControlNet 能力判定，不受支持时整图重绘忽略 control 并记录
+        control = _normalize_control(panel.control)
+        supports_control = _control_support(protocol_id)
+        control_degrade = (
+            None
+            if not control or supports_control
+            else f"protocol '{protocol_id or 'default'}' does not support ControlNet; control ignored"
+        )
+
         if mode == "full":
-            req = _image_request(prompt, ref_images, f"{panel_id}:regenerate")
+            req = _image_request(
+                prompt,
+                ref_images,
+                f"{panel_id}:regenerate",
+                control=control if supports_control else None,
+            )
             job = await mock_image_port.submit(req)
 
         await port.poll(job.job_id)
@@ -317,7 +382,7 @@ async def regenerate_panel(
 
         panel.image_url = job.result_url
         panel.regenerate_mode = mode
-        panel.degrade_reason = degrade_reason
+        panel.degrade_reason = _merge_degrade_reasons(inpaint_degrade, control_degrade)
         panel.approved_at = None  # 重绘后需重新逐格确认
         await session.commit()
         return _panel_to_view(panel)
@@ -351,6 +416,7 @@ async def compose_pages(spec_id: str, format: str = "pdf") -> dict:
                         "shape": row.shape,
                         "bubbleText": row.bubble_text,
                         "bubblePosition": layout,
+                        "effects": row.effects or [],  # P2：视觉特效送入排版层
                     })
 
         if not approved_panels:
@@ -386,15 +452,22 @@ async def compose_pages(spec_id: str, format: str = "pdf") -> dict:
             "outputUrl": result.output_url,
             "format": result.format,
             "panelCount": len(approved_panels),
+            "effectsApplied": result.effects_applied,  # P2：排版层实际消费的特效
         }
 
 
-def _image_request(prompt: str, ref_images: list[str], idem_key: str) -> ImageGenerationRequest:
+def _image_request(
+    prompt: str,
+    ref_images: list[str],
+    idem_key: str,
+    control: dict | None = None,
+) -> ImageGenerationRequest:
     """构造 ImageGenerationRequest：refImages 携带角色定妆照锚点（FR-10A.2）。"""
     return ImageGenerationRequest(
         prompt=prompt,
         refImages=ref_images,
         aspectRatio="9:16",
+        control=control,
         idemKey=idem_key,
     )
 
@@ -412,6 +485,8 @@ def _panel_to_view(row: MangaPanelRow) -> dict:
         "bubblePosition": row.bubble_position,
         "layoutHint": row.layout_hint,
         "refImages": list(row.ref_images or []),
+        "control": row.control,
+        "effects": list(row.effects or []),
         "imageUrl": row.image_url,
         "regenerateMode": row.regenerate_mode,
         "degradeReason": row.degrade_reason,

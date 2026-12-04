@@ -120,6 +120,7 @@ image_caps = Capabilities(
     supportsImageToVideo=False,
     nativeAudio=False,
     supportsVoiceCloning=False,
+    supportsControlnet=True,  # P2：mock 端口声明 ControlNet，便于端到端冒烟
 )
 video_caps = Capabilities(
     supportsRefImages=True,
@@ -151,10 +152,21 @@ mock_inpaint_port = MockGenerationPort("inpaint", inpaint_caps, 0.02)
 
 
 async def compose_layout(req: LayoutRequest) -> LayoutResult:
-    """Layout mock：无状态，按 idemKey 生成输出 URL。"""
+    """Layout mock：无状态，按 idemKey 生成输出 URL，并回显实际应用的视觉特效（P2）。
+
+    真实排版实现应按 effects 的 kind/intensity/position 绘制集中线、速度线与拟声字贴纸；
+    mock 阶段先声明「哪些特效被消费」，让契约与链路可验证。
+    """
+    applied: list[str] = []
+    for panel in req.panels:
+        for effect in panel.effects:
+            kind = getattr(effect.kind, "value", effect.kind)
+            if kind not in applied:
+                applied.append(kind)
     return LayoutResult(
         outputUrl=f"mock://layout/{req.idem_key}.{req.format}",
         format=req.format,
+        effectsApplied=applied,
     )
 
 

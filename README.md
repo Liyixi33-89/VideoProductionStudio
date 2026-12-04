@@ -2,7 +2,7 @@
 
 独立的「对话改剧本 → 内容成片」双产线工作台：AI 生成剧本后，可选择生成**短剧**或**动漫**。开源项目，不运营在线服务、不提供模型套餐；用户自带模型 API Key，系统只做预估与记账。
 
-> 状态：**M0 骨架**（规划草案）。架构与产品需求见 `docs/`。
+> 状态：**M0–M4 主链路已实现（生成端口目前是 mock）**。架构真源见 `docs/architecture.md`，实现核对见 `docs/static-manga-gap.md`。
 
 ## 双产线
 
@@ -24,18 +24,18 @@
 
 详细决策见 `docs/architecture.md`（ADR）、`docs/decisions.md`、`docs/tech-stack.md`。
 
-## 当前进展（M0）
+## 当前进展（M0–M4 + P2 补充）
 
-- [x] pnpm workspace 骨架 + TS 镜像契约（`shared/`）
-- [x] Python worker：Pydantic 契约、SQLAlchemy SQLite 模型、协议注册表、Prompt Registry
+- [x] pnpm workspace 骨架 + TS Zod 镜像契约（`shared/`）；Pydantic 契约为源，双端字段对齐
+- [x] Python worker：SQLAlchemy 业务模型、协议注册表、Prompt Registry、凭证引用管理
 - [x] mock 生成端口：`submit` 幂等落库、`poll` 状态机（`pending → running → done`），含 image/video/tts/inpaint/layout
-- [x] TS 网关代理 worker + Zod 契约校验；Prisma 已移除
-- [x] 系列/剧集层级（ADR-9）+ 智能分镜结构化字段 + Inpainting 端口（契约双端对齐）
-- [x] 规格落库强校验（`modules/spec/service.py`）
-- [x] `pytest` 11 项通过 + `pnpm typecheck` 通过 + 端到端冒烟通过
-- [ ] M1：对话收敛 + 规格快照
-- [ ] M2–M4：关键帧/逐格生成、视频编排、合成与排版导出
-- [ ] desktop：Electron 壳拉起网关与 worker
+- [x] M1 对话收敛（LLM 结构化输出 + JSON 容错）与不可变规格快照、人工确认门
+- [x] M2–M4：关键帧/逐格生成、逐镜/逐格强制审批、图生视频编排、SRT + TTS 旁白、气泡排版导出
+- [x] 横切：系列/剧集层级、智能分镜结构化字段、消耗账本、WorkflowRun 状态机与显式恢复、画风预设、故障转移链
+- [x] P2：ControlNet 草图/骨架/深度控制 + 排版视觉特效（集中线/速度线/拟声字贴纸）
+- [x] `pytest` 51 项通过 + 全仓 `tsc --noEmit` 通过
+- [ ] 真实 provider / ffmpeg 合成 / Pillow 排版接入（当前为 mock）
+- [ ] TS 网关补齐业务路由代理（当前仅 health / protocols / mock）
 
 ## 快速开始
 

@@ -1,7 +1,7 @@
 # 静态连贯动漫能力核对与差距
 
 > 日期：2026-12-04
-> 状态：**实现状态快照**（P0 三项 + P1 三项已修，2026-12-04；剩余 P2 待办）
+> 状态：**实现状态快照**（P0 三项 + P1 三项 + P2 两项均已修，2026-12-04）
 > 关联：`prd.md` FR-10A / FR-12 / FR-13、`architecture.md` ADR-7 / ADR-9、`research/generation-technical-notes.md`
 > 真源说明：功能定义以 `prd.md` 为准，架构以 `architecture.md` 为准；**本文只记录"文档承诺 vs 代码实现"的核对结果**，不修改需求范围。
 > 核对方法：逐项读 worker/client/server 源码取证，标注文件与行号；"✅"表示代码可运行路径已具备，"⚠️"表示有骨架但未接入，"❌"表示代码零实现。
@@ -111,18 +111,25 @@
 | P1 | Inpainting 接入动漫产线 | ✅ 已修 | `regenerate_panel(mask_image_url=...)` 走 `InpaintPort`；不支持时降级整图并记 `degradeReason`；`POST /panels/{id}/regenerate` 接受 mask body |
 | P1 | 构图留白字段 | ✅ 已修 | `MangaPanel` 加 `bubblePosition`/`bubbleAnchor`/`layoutHint`，双端同步；提示词注入留白要求；排版层消费气泡坐标 |
 | P1 | 页漫智能分格 | ✅ 已修 | `auto_layout()` 按 shape/order 生成错落布局（页漫双列 / 条漫单列），写入 `MangaPage.layoutSpec`，显式 layoutSpec 优先 |
-| P2 | 集中线 / 速度线 / 拟声字贴纸 | ❌ | 排版层视觉特效 |
-| P2 | ControlNet 草图 / 骨架控制 | ❌ | 多角度连续镜头控制 |
+| P2 | 集中线 / 速度线 / 拟声字贴纸 | ✅ 已修 | `VisualEffect` 契约（kind/intensity/text/position）+ `MangaPanel.effects` 落库；`compose_pages` 送入 `LayoutPanel.effects`；`compose_layout` 回显 `effectsApplied` |
+| P2 | ControlNet 草图 / 骨架控制 | ✅ 已修 | `Capabilities.supportsControlnet` + `ImageControl`（sketch/pose/depth）+ `ImageGenerationRequest.control` / `MangaPanel.control` 双端同步；生成与重绘按能力注入或降级记 `degradeReason` |
+
+### P2 修复说明
+
+- **视觉特效**：Pydantic `VisualEffect`（`concentration_lines` / `speed_lines` / `sfx_sticker`）与 TS Zod `VisualEffectSchema` 双端对齐；`MangaPanel.effects` 随规格快照落库，排版时按已确认画格收集并传给 `LayoutPort`。mock 排版层按 kind 去重保序回显 `effectsApplied`，真实绘制实现替换 mock 时契约不变。
+- **ControlNet**：`sketch` / `pose` / `depth` 三种控制模式与强度参数进入图片生成请求；能力来源为 `ProtocolRegistry` 的 `supportsControlnet`（未指定 `protocolId` 时以 mock 图像端口声明为准）。协议不支持时忽略控制参数、整图重绘并记录 `degradeReason`，与 Inpaint 降级策略一致。
 
 ---
 
-## 5. P0 修复验收标准
+## 5. 修复验收标准（P0 / P2）
 
 | 项 | 验收 |
 |----|------|
 | D1 | 给定一个含 2 个角色、`referenceImageUrl` 已填的 `StoryBible`，生成画格时提示词包含角色 `appearance`/`costume`，且 `ImageGenerationRequest.refImages` 非空并指向对应定妆照；新增 pytest 断言 |
 | D2 | `StoryBible.style` 为预设 id（如 `guofeng`）时，生成提示词以该预设 `promptPrefix` 开头；新增 pytest 断言；自由文本 style 保持兼容 |
 | D3 | Pydantic `MangaPanel` 与 TS Zod `MangaPanelSchema` 同时具备 `shotSize` / `bubbleType`；`pnpm typecheck` + `pytest` 通过；既有测试不回归 |
+| P2 视觉特效 | `MangaPanel.effects` / `LayoutPanel.effects` / `LayoutResult.effectsApplied` 双端契约齐备；`compose_pages` → `compose_layout` 链路回显实际应用的特效；新增 pytest 断言 |
+| P2 ControlNet | `ImageControl.mode` 非法枚举被拒；支持协议的画格请求携带 `control` 且提示词注入控制参考，不支持协议的画格记 `degradeReason`；新增 pytest 断言 |
 
 ---
 
@@ -130,4 +137,4 @@
 
 - `gap-analysis.md` 已于 2026-12-04 归档、不再更新；本文是其后新增的**实现状态核对**，不替代它。
 - `architecture.md` 仍是架构唯一真源；本文只暴露"代码未兑现文档"的具体位置。
-- P0 三项与 P1 三项均已于 2026-12-04 修复（48 项 pytest + 全仓 typecheck 通过），提交见 git log；剩余 P2 缺口（视觉特效贴纸、ControlNet）保留在 §4 总表。
+- P0 三项、P1 三项与 P2 两项均已于 2026-12-04 修复（**51 项 pytest + 全仓 typecheck 通过**）；§4 总表已无 ❌ 项，本文转为完整实现状态快照。

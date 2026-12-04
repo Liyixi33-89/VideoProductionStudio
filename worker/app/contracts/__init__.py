@@ -2,8 +2,10 @@
 
 from .protocols import (
     Capabilities,
+    ControlMode,
     CostEstimate,
     GenerationJob,
+    ImageControl,
     ImageGenerationRequest,
     InpaintRequest,
     JobStatus,
@@ -15,6 +17,8 @@ from .protocols import (
     ProtocolDescriptor,
     TTSRequest,
     VideoGenerationRequest,
+    VisualEffect,
+    VisualEffectKind,
 )
 from .spec import (
     BubbleAnchor,
@@ -48,11 +52,13 @@ __all__ = [
     "CameraMovement",
     "Capabilities",
     "Character",
+    "ControlMode",
     "CostEstimate",
     "Episode",
     "EpisodeStatus",
     "GenerationJob",
     "HookType",
+    "ImageControl",
     "ImageGenerationRequest",
     "InpaintRequest",
     "JobStatus",
@@ -78,6 +84,8 @@ __all__ = [
     "StoryBible",
     "TTSRequest",
     "VideoGenerationRequest",
+    "VisualEffect",
+    "VisualEffectKind",
     "VisualStyle",
     "VisualStyleKind",
 ]

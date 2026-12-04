@@ -13,6 +13,7 @@ export const CapabilitiesSchema = z.object({
   supportsVoiceCloning: z.boolean().optional(),
   supportsInpainting: z.boolean().optional(), // 局部重绘（修补穿帮细节，不整张重抽）
   supportsOutpainting: z.boolean().optional(), // 扩图（补背景/改变画幅）
+  supportsControlnet: z.boolean().optional(), // ControlNet 草图/骨架/深度控制（P2）
 });
 
 export type Capabilities = z.infer<typeof CapabilitiesSchema>;
@@ -42,6 +43,20 @@ export const ProtocolDescriptorSchema = z.object({
 
 export type ProtocolDescriptor = z.infer<typeof ProtocolDescriptorSchema>;
 
+// ---------- ControlNet（P2：草图垫图 / 骨架姿势 / 深度控制） ----------
+
+/** ControlNet 控制模式：对齐 Pydantic ControlMode。 */
+export const ControlModeSchema = z.enum(['sketch', 'pose', 'depth']);
+export type ControlMode = z.infer<typeof ControlModeSchema>;
+
+/** 控制参数：imageUrl 为草图/骨架/深度图；strength 控制影响强度 0~1。 */
+export const ImageControlSchema = z.object({
+  mode: ControlModeSchema,
+  imageUrl: z.string(),
+  strength: z.number().min(0).max(1).optional(),
+});
+export type ImageControl = z.infer<typeof ImageControlSchema>;
+
 // ---------- 生成请求 ----------
 
 export const ImageGenerationRequestSchema = z.object({
@@ -50,6 +65,7 @@ export const ImageGenerationRequestSchema = z.object({
   refImages: z.array(z.string()),
   aspectRatio: z.string(),
   size: z.string().optional(),
+  control: ImageControlSchema.optional(), // 不支持 ControlNet 的供应商忽略并记录
   idemKey: z.string(),
 });
 

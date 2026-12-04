@@ -1451,3 +1451,145 @@ async def test_resume_requires_recovery_state(tmp_path):
 
     # 空 reason 也被拒
     await dispose_engine()
+
+
+# ---------- P2：ControlNet 草图/骨架控制 + 排版视觉特效 ----------
+
+
+def test_p2_controlnet_and_effect_contracts():
+    """P2 契约：ControlNet 与视觉特效字段的 camelCase wire 格式与严格枚举。"""
+    from app.contracts.protocols import (
+        Capabilities,
+        ImageGenerationRequest,
+        LayoutRequest,
+        VisualEffect,
+    )
+    from app.contracts.spec import MangaPanel
+
+    req = ImageGenerationRequest.model_validate({
+        "prompt": "x", "refImages": [], "aspectRatio": "9:16", "idemKey": "k",
+        "control": {"mode": "pose", "imageUrl": "pose://1", "strength": 0.7},
+    })
+    dumped = req.model_dump(by_alias=True)
+    assert dumped["control"]["mode"] == "pose"
+    assert dumped["control"]["imageUrl"] == "pose://1"
+    assert dumped["control"]["strength"] == 0.7
+
+    with pytest.raises(Exception):
+        ImageGenerationRequest.model_validate({
+            "prompt": "x", "refImages": [], "aspectRatio": "9:16", "idemKey": "k",
+            "control": {"mode": "not-a-mode", "imageUrl": "x"},
+        })
+
+    caps = Capabilities.model_validate({
+        "supportsRefImages": True, "supportsImageToVideo": False, "supportsControlnet": True,
+    })
+    assert caps.model_dump(by_alias=True)["supportsControlnet"] is True
+
+    with pytest.raises(Exception):
+        VisualEffect.model_validate({"kind": "not-a-kind"})
+
+    layout = LayoutRequest.model_validate({
+        "panels": [{
+            "imageUrl": "img://1", "shape": "rect",
+            "effects": [{"kind": "speed_lines"}, {"kind": "sfx_sticker", "text": "轰"}],
+        }],
+        "pageSize": "a4", "readingDirection": "ltr", "format": "pdf", "idemKey": "k",
+    })
+    assert [e.kind for e in layout.panels[0].effects] == ["speed_lines", "sfx_sticker"]
+
+    panel = MangaPanel.model_validate({
+        "id": "mp1", "order": 0, "shape": "rect", "visualPrompt": "特写", "bubbleText": [],
+        "control": {"mode": "sketch", "imageUrl": "sketch://1", "strength": 0.8},
+        "effects": [{"kind": "concentration_lines"}],
+    })
+    panel_dump = panel.model_dump(by_alias=True)
+    assert panel_dump["control"]["imageUrl"] == "sketch://1"
+    assert panel_dump["effects"][0]["kind"] == "concentration_lines"
+
+
+@pytest.mark.asyncio
+async def test_p2_layout_applies_visual_effects():
+    """P2：排版层消费视觉特效并回显 effectsApplied（去重、保序）。"""
+    from app.contracts.protocols import LayoutRequest
+    from app.modules.protocols.mock import compose_layout
+
+    req = LayoutRequest.model_validate({
+        "panels": [
+            {"imageUrl": "img://1", "shape": "rect",
+             "effects": [{"kind": "concentration_lines"}, {"kind": "sfx_sticker", "text": "哗啦——"}]},
+            {"imageUrl": "img://2", "shape": "tall",
+             "effects": [{"kind": "speed_lines"}, {"kind": "sfx_sticker", "text": "轰"}]},
+        ],
+        "pageSize": "a4", "readingDirection": "ltr", "format": "pdf", "idemKey": "p2-layout",
+    })
+    result = await compose_layout(req)
+    assert result.effects_applied == ["concentration_lines", "sfx_sticker", "speed_lines"]
+    assert result.model_dump(by_alias=True)["effectsApplied"] == result.effects_applied
+
+
+@pytest.mark.asyncio
+async def test_p2_manga_controlnet_generation_degrade_and_compose(tmp_path):
+    """P2 端到端：ControlNet 注入/能力降级 + 视觉特效落库并送入排版。"""
+    from app.db import init_engine, init_schema, dispose_engine
+    from app.config import Settings
+    from app.modules.spec.service import approve_spec, commit_spec
+    from app.modules.manga.service import (
+        approve_panel,
+        compose_pages,
+        generate_panels,
+        regenerate_panel,
+        reject_panel,
+    )
+
+    settings = Settings(database_url=f"sqlite+aiosqlite:///{tmp_path / 'p2.db'}")
+    init_engine(settings)
+    await init_schema()
+
+    from app.models import VideoProject
+    async with get_session() as session:
+        session.add(VideoProject(id="p1", source_text="", status="DRAFTING", created_at="t", updated_at="t"))
+        await session.commit()
+
+    bible = {"id": "b1", "projectId": "p1", "version": 1, "logline": "x", "genre": "manga",
+             "style": "s", "characters": [], "locations": [], "constraints": []}
+    panel_script = {
+        "id": "ps1", "projectId": "p1", "bibleVersionId": "b1", "version": 1,
+        "readingDirection": "ltr", "pageSize": "a4",
+        "pages": [{"id": "pg1", "projectId": "p1", "index": 0,
+                   "panels": [{
+                       "id": "mp1", "order": 0, "shape": "rect", "visualPrompt": "打斗",
+                       "bubbleText": ["哗啦——"],
+                       "control": {"mode": "sketch", "imageUrl": "sketch://pg1", "strength": 0.8},
+                       "effects": [{"kind": "speed_lines"}, {"kind": "sfx_sticker", "text": "哗啦——"}],
+                   }],
+                   "layoutSpec": {}}],
+    }
+    spec = await commit_spec("p1", "manga", bible, panel_script=panel_script)
+    await approve_spec(spec.id)
+
+    panels = await generate_panels(spec.id)
+    pid = panels[0]["id"]
+    assert panels[0]["control"]["imageUrl"] == "sketch://pg1"
+    assert [e["kind"] for e in panels[0]["effects"]] == ["speed_lines", "sfx_sticker"]
+    assert "控制参考：sketch" in panels[0]["visualPrompt"]
+    assert panels[0]["degradeReason"] is None
+
+    # 不支持 ControlNet 的协议：整图重绘忽略控制并记录降级
+    await reject_panel(pid, "重画")
+    degraded = await regenerate_panel(pid, protocol_id="openai-compatible")
+    assert degraded["regenerateMode"] == "full"
+    assert "does not support ControlNet" in degraded["degradeReason"]
+
+    # 支持 ControlNet 的协议：无降级记录
+    await reject_panel(pid, "再画")
+    supported = await regenerate_panel(pid, protocol_id="gemini-compatible")
+    assert supported["degradeReason"] is None
+    assert supported["control"]["imageUrl"] == "sketch://pg1"
+
+    await approve_panel(pid)
+    result = await compose_pages(spec.id, format="pdf")
+    assert result["panelCount"] == 1
+    assert result["effectsApplied"] == ["speed_lines", "sfx_sticker"]
+
+    await dispose_engine()

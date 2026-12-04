@@ -32,6 +32,7 @@ class Capabilities(StrictModel):
     supports_voice_cloning: bool | None = Field(default=None, alias="supportsVoiceCloning")
     supports_inpainting: bool | None = Field(default=None, alias="supportsInpainting")
     supports_outpainting: bool | None = Field(default=None, alias="supportsOutpainting")
+    supports_controlnet: bool | None = Field(default=None, alias="supportsControlnet")
 
 
 class Pricing(StrictModel):
@@ -66,12 +67,29 @@ class ProtocolDescriptor(StrictModel):
     fallback_protocol_ids: list[str] = Field(default_factory=list, alias="fallbackProtocolIds")
 
 
+class ControlMode(str, Enum):
+    """ControlNet 控制模式：草图垫图 / 骨架姿势 / 深度。"""
+
+    sketch = "sketch"
+    pose = "pose"
+    depth = "depth"
+
+
+class ImageControl(StrictModel):
+    """ControlNet 控制参数：用草图/骨架/深度图精准控制机位与构图（P2）。"""
+
+    mode: ControlMode
+    image_url: str = Field(alias="imageUrl")
+    strength: float | None = Field(default=None, ge=0, le=1)
+
+
 class ImageGenerationRequest(StrictModel):
     prompt: str
     negative_prompt: str | None = Field(default=None, alias="negativePrompt")
     ref_images: list[str] = Field(default_factory=list, alias="refImages")
     aspect_ratio: str = Field(alias="aspectRatio")
     size: str | None = None
+    control: ImageControl | None = None  # 不支持 ControlNet 的供应商忽略并记录
     idem_key: str = Field(alias="idemKey")
 
 
@@ -140,11 +158,27 @@ class CostEstimate(BaseModel):
     currency: str
 
 
+class VisualEffectKind(str, Enum):
+    """排版层视觉特效：集中线 / 速度线 / 拟声字贴纸（P2）。"""
+
+    concentration_lines = "concentration_lines"
+    speed_lines = "speed_lines"
+    sfx_sticker = "sfx_sticker"
+
+
+class VisualEffect(StrictModel):
+    kind: VisualEffectKind
+    intensity: float | None = Field(default=None, ge=0, le=1)
+    text: str | None = None  # sfx_sticker 的拟声字，如「哗啦——」
+    position: dict[str, float] | None = None
+
+
 class LayoutPanel(StrictModel):
     image_url: str = Field(alias="imageUrl")
     shape: str  # rect | tall | wide | circle
     bubble_text: list[str] | None = Field(default=None, alias="bubbleText")
     bubble_position: dict[str, float] | None = Field(default=None, alias="bubblePosition")
+    effects: list[VisualEffect] = Field(default_factory=list)
 
 
 class LayoutRequest(StrictModel):
@@ -158,3 +192,4 @@ class LayoutRequest(StrictModel):
 class LayoutResult(BaseModel):
     output_url: str = Field(alias="outputUrl")
     format: str
+    effects_applied: list[str] = Field(default_factory=list, alias="effectsApplied")

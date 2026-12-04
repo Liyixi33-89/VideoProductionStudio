@@ -168,6 +168,8 @@ export const MangaPanelSchema = z.object({
   bubbleAnchor: BubbleAnchorSchema.optional(),
   layoutHint: z.record(z.unknown()).nullable().optional(),
   characterIds: z.array(z.string()).default([]),
+  control: z.record(z.unknown()).nullable().optional(), // ControlNet：{mode, imageUrl, strength}（P2）
+  effects: z.array(z.record(z.unknown())).default([]), // 视觉特效贴纸（P2）
   imageUrl: z.string().nullable(),
   approvedAt: z.string().nullable(),
 });
