@@ -2154,3 +2154,183 @@ def test_pillow_render_layout_writes_real_png_and_pdf(tmp_path):
     pdf = render_layout(LayoutRequest.model_validate({**payload, "format": "pdf"}), tmp_path)
     pdf_path = tmp_path / "spec_1_compose.pdf"
     assert pdf_path.exists() and pdf_path.read_bytes()[:4] == b"%PDF"
+
+
+# ---------- 局部视觉/妆造适配框架 ----------
+
+
+def test_adaptation_contracts_and_priority():
+    """8 维度 / 7 规则 / 4 权限 / 4 动作 + 硬约束优先 + 严格枚举。"""
+    from app.contracts.adaptation import (
+        DIMENSION_TAGS,
+        DIMENSION_TIER,
+        RULE_PRIORITY,
+        TAG_TIER_OVERRIDE,
+        AdaptationDimension,
+        AdaptationRule,
+        AdaptTarget,
+        ConflictSeverity,
+        FeatureTier,
+    )
+
+    assert len(AdaptationDimension) == 8
+    assert len(RULE_PRIORITY) == 7
+    assert RULE_PRIORITY[0] is AdaptationRule.plot_state
+    assert RULE_PRIORITY[3] is AdaptationRule.motion_continuity  # 前四为硬约束
+    assert DIMENSION_TIER[AdaptationDimension.face] is FeatureTier.fixed
+    assert DIMENSION_TIER[AdaptationDimension.lighting] is FeatureTier.camera
+    assert TAG_TIER_OVERRIDE[(AdaptationDimension.face, "expression")] is FeatureTier.state
+    assert len(DIMENSION_TAGS[AdaptationDimension.makeup]) == 4
+
+    target = AdaptTarget.model_validate({
+        "dimension": "costume", "tag": "style", "tier": "semi_fixed",
+        "action": "replace", "severity": "major", "rule": "plot_state",
+        "current": "常服", "desired": "礼服", "magnitude": "中等", "prompt": "局部适配",
+    })
+    assert target.model_dump(by_alias=True)["action"] == "replace"
+
+    for bad in (
+        {"dimension": "not_a_dimension", "tag": "x", "tier": "fixed", "action": "keep",
+         "severity": "none", "rule": "plot_state", "current": "", "desired": "",
+         "magnitude": "无", "prompt": "x"},
+        {"dimension": "face", "tag": "x", "tier": "fixed", "action": "bogus",
+         "severity": "none", "rule": "plot_state", "current": "", "desired": "",
+         "magnitude": "无", "prompt": "x"},
+    ):
+        with pytest.raises(Exception):
+            AdaptTarget.model_validate(bad)
+
+    with pytest.raises(Exception):
+        ConflictSeverity("catastrophic")
+
+
+def test_adaptation_decision_protects_fixed_features_and_orders_by_priority():
+    """固定特征锁死 + 严重度映射动作 + 7 规则优先级排序 + 四类约束。"""
+    from app.contracts.adaptation import AdaptDirective, AdaptObservation
+    from app.modules.adaptation.service import decide
+
+    observations = [
+        AdaptObservation.model_validate({
+            "dimension": "face", "tag": "proportion", "current": "原脸型",
+            "issue": "瞳色漂移", "severity": "critical",
+        }),
+        AdaptObservation.model_validate({
+            "dimension": "costume", "tag": "style", "current": "常服",
+            "issue": "剧情要求换礼服", "severity": "major",
+        }),
+        AdaptObservation.model_validate({
+            "dimension": "lighting", "tag": "temperature", "current": "暖光",
+            "issue": "情绪转冷", "severity": "minor",
+        }),
+    ]
+    directives = [
+        AdaptDirective.model_validate({
+            "dimension": "lighting", "tag": "temperature", "desired": "冷光",
+            "rule": "emotion", "reason": "情绪转冷",
+        }),
+        AdaptDirective.model_validate({
+            "dimension": "face", "tag": "proportion", "desired": "换脸型",
+            "rule": "plot_state", "reason": "剧情需要",
+        }),
+        AdaptDirective.model_validate({
+            "dimension": "costume", "tag": "style", "desired": "礼服",
+            "rule": "plot_state", "reason": "宴会",
+        }),
+    ]
+    story_bible = {"characters": [{"id": "c1", "name": "小明"}]}
+    plan = decide({"id": "mp1"}, story_bible, observations, directives)
+
+    by_key = {(t.dimension, t.tag): t for t in plan.targets}
+    assert by_key[("face", "proportion")].action == "keep"
+    assert by_key[("face", "proportion")].magnitude == "无"
+    assert by_key[("costume", "style")].action == "replace"
+    assert by_key[("costume", "style")].tier == "semi_fixed"
+    assert by_key[("lighting", "temperature")].action == "tweak"
+
+    # 硬约束（plot_state）排在表现优化（emotion）之前
+    assert [t.rule for t in plan.targets] == ["plot_state", "plot_state", "emotion"]
+    assert plan.applied_rules == ["plot_state", "emotion"]
+    assert plan.priority[0] == "plot_state" and len(plan.priority) == 7
+    assert any("固定特征" in conflict for conflict in plan.conflicts)
+    assert "角色「小明」脸型" in plan.protected_regions
+
+    target = by_key[("costume", "style")]
+    assert "保持角色身份特征" in "".join(target.inherit_constraints)
+    assert "自然过渡" in "".join(target.blend_constraints)
+    assert "不引入新的生成瑕疵" in "".join(target.acceptance_constraints)
+    assert "角色「小明」瞳色" in target.protected_regions
+
+
+@pytest.mark.asyncio
+async def test_adaptation_end_to_end(tmp_path):
+    """三阶段端到端：计划落库版本化 + 固定特征零改动 + 局部重绘走 inpaint。"""
+    from app.config import Settings
+    from app.db import dispose_engine, init_engine, init_schema, get_session
+    from app.modules.adaptation.service import adapt_panel, list_adaptations
+    from app.modules.manga.service import generate_panels, reject_panel
+    from app.modules.spec.service import approve_spec, commit_spec
+
+    settings = Settings(database_url=f"sqlite+aiosqlite:///{tmp_path / 'adapt.db'}")
+    init_engine(settings)
+    await init_schema()
+
+    from app.models import VideoProject
+    async with get_session() as session:
+        session.add(VideoProject(id="p1", source_text="", status="DRAFTING", created_at="t", updated_at="t"))
+        await session.commit()
+
+    bible = {
+        "id": "b1", "projectId": "p1", "version": 1, "logline": "宴会泼酒", "genre": "manga",
+        "style": "anime-clean",
+        "characters": [{"id": "c1", "name": "女主", "description": "主角", "appearance": "黑发蓝瞳",
+                        "costume": "白衬衫"}],
+        "locations": [], "constraints": [],
+    }
+    panel_script = {
+        "id": "ps1", "projectId": "p1", "bibleVersionId": "b1", "version": 1,
+        "readingDirection": "ltr", "pageSize": "a4",
+        "pages": [{"id": "pg1", "projectId": "p1", "index": 0,
+                   "panels": [{"id": "mp1", "order": 0, "shape": "rect",
+                               "visualPrompt": "宴会特写", "bubbleText": [],
+                               "characterIds": ["c1"]}],
+                   "layoutSpec": {}}],
+    }
+    spec = await commit_spec("p1", "manga", bible, panel_script=panel_script)
+    await approve_spec(spec.id)
+    panels = await generate_panels(spec.id)
+    panel_id = panels[0]["id"]
+    await reject_panel(panel_id, "需要妆造适配")
+
+    result = await adapt_panel(
+        panel_id,
+        observations=[
+            {"dimension": "face", "tag": "proportion", "current": "原脸型", "severity": "critical"},
+            {"dimension": "costume", "tag": "damage", "current": "干爽衬衫", "severity": "major"},
+        ],
+        directives=[
+            {"dimension": "face", "tag": "proportion", "desired": "换脸型", "rule": "plot_state"},
+            {"dimension": "costume", "tag": "damage", "desired": "胸前水渍", "rule": "plot_state",
+             "reason": "被泼酒"},
+        ],
+        protocol_id="gemini-compatible",
+    )
+    assert result["status"] == "applied"
+    assert result["actionCount"] == 1  # 脸型固定特征被锁死
+    assert result["regeneration"]["regenerateMode"] == "inpaint"
+    assert any("固定特征" in c for c in result["plan"]["conflicts"])
+
+    history = await list_adaptations(panel_id)
+    assert len(history) == 1 and history[0]["version"] == 1
+    assert history[0]["status"] == "applied"
+
+    # 全部保持 → no_change，不触发重绘
+    await reject_panel(panel_id, "再试")
+    no_change = await adapt_panel(
+        panel_id,
+        observations=[{"dimension": "face", "tag": "proportion", "current": "原脸型", "severity": "critical"}],
+        directives=[{"dimension": "face", "tag": "proportion", "desired": "换脸型"}],
+    )
+    assert no_change["status"] == "no_change" and no_change["actionCount"] == 0
+    assert no_change["regeneration"] is None
+
+    await dispose_engine()

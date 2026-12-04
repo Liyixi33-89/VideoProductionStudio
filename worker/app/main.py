@@ -87,6 +87,11 @@ from .modules.translation.service import (
     list_translations,
 )
 from .modules.render.service import render_layout
+from .modules.adaptation.service import (
+    AdaptationError,
+    adapt_panel,
+    list_adaptations,
+)
 
 
 @asynccontextmanager
@@ -418,6 +423,36 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except (MangaError, ValueError) as exc:
             return JSONResponse(status_code=409, content={"error": "MANGA_ERROR", "details": str(exc)})
         return JSONResponse(status_code=200, content=view)
+
+    # ---------- 局部视觉/妆造适配（FR-12.5 延伸） ----------
+
+    @app.post("/panels/{panel_id}/adapt", status_code=200)
+    async def adapt_panel_endpoint(panel_id: str, request: Request) -> Response:
+        """识别 → 决策 → 执行局部适配（body: observations/directives/maskImageUrl/protocolId）。"""
+        try:
+            try:
+                payload = await request.json()
+                if not isinstance(payload, dict):
+                    payload = {}
+            except Exception:  # noqa: BLE001 - 空 body 表示无显式识别结果
+                payload = {}
+            result = await adapt_panel(
+                panel_id,
+                observations=payload.get("observations"),
+                directives=payload.get("directives"),
+                mask_image_url=payload.get("maskImageUrl"),
+                protocol_id=payload.get("protocolId"),
+            )
+        except (AdaptationError, ValueError) as exc:
+            return JSONResponse(
+                status_code=409,
+                content={"error": "ADAPTATION_ERROR", "details": str(exc)},
+            )
+        return JSONResponse(status_code=200, content=result)
+
+    @app.get("/panels/{panel_id}/adaptations")
+    async def list_adaptations_endpoint(panel_id: str) -> dict[str, object]:
+        return {"items": await list_adaptations(panel_id)}
 
     @app.post("/specs/{spec_id}/compose-pages", status_code=201)
     async def compose_pages_endpoint(spec_id: str, request: Request) -> Response:

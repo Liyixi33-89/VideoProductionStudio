@@ -260,6 +260,24 @@ class CharacterAsset(Base):
     created_at: Mapped[str] = mapped_column(String)
 
 
+class AdaptationPlan(Base):
+    """局部视觉/妆造适配计划：按画格版本化落库，不改写规格快照。"""
+
+    __tablename__ = "adaptation_plans"
+    __table_args__ = (
+        UniqueConstraint("panel_id", "version", name="uq_adaptation_panel_version"),
+    )
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    panel_id: Mapped[str] = mapped_column(String)
+    spec_id: Mapped[str] = mapped_column(String)
+    version: Mapped[int] = mapped_column(Integer)
+    kind: Mapped[str] = mapped_column(String)  # identify | decided | applied | no_change
+    plan_json: Mapped[dict] = mapped_column(JSON)
+    status: Mapped[str] = mapped_column(String)
+    created_at: Mapped[str] = mapped_column(String)
+
+
 class DialogueTranslation(Base):
     """译文快照：按规格 + 语言存一份，不改写不可变规格（ADR-2 / FR-12.5 P2 可选）。
 

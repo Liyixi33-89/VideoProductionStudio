@@ -1,7 +1,7 @@
 # 静态连贯动漫能力核对与差距
 
 > 日期：2026-12-04
-> 状态：**实现状态快照**（P0 三项 + P1 三项 + P2 两项 + §2 遗留两项 + §7 两项 + §8 两项 + §9 一项均已修，2026-12-04）
+> 状态：**实现状态快照**（P0 三项 + P1 三项 + P2 两项 + §2 遗留两项 + §7 两项 + §8 两项 + §9 一项 + §10 一项均已修，2026-12-04）
 > 关联：`prd.md` FR-10A / FR-12 / FR-13、`architecture.md` ADR-7 / ADR-9、`research/generation-technical-notes.md`
 > 真源说明：功能定义以 `prd.md` 为准，架构以 `architecture.md` 为准；**本文只记录"文档承诺 vs 代码实现"的核对结果**，不修改需求范围。
 > 核对方法：逐项读 worker/client/server 源码取证，标注文件与行号；"✅"表示代码可运行路径已具备，"⚠️"表示有骨架但未接入，"❌"表示代码零实现。
@@ -143,7 +143,7 @@
 
 - `gap-analysis.md` 已于 2026-12-04 归档、不再更新；本文是其后新增的**实现状态核对**，不替代它。
 - `architecture.md` 仍是架构唯一真源；本文只暴露"代码未兑现文档"的具体位置。
-- P0 三项、P1 三项、P2 两项、§2 遗留两项、§7 两项、§8 两项与 §9 一项均已于 2026-12-04 修复（**63 项 pytest + 全仓 typecheck 通过**）；§4 总表已无 ❌ 项，本文转为完整实现状态快照。
+- P0 三项、P1 三项、P2 两项、§2 遗留两项、§7 两项、§8 两项、§9 一项与 §10 一项均已于 2026-12-04 修复（**66 项 pytest + 全仓 typecheck 通过**）；§4 总表已无 ❌ 项，本文转为完整实现状态快照。
 
 ---
 
@@ -180,3 +180,22 @@
 - 依赖：`Pillow>=11,<13`（worker venv 实装 12.3.0）；配置 `WORKER_RENDER_OUTPUT_DIR`，默认 `./data/renders`；路由 `POST /render/layout`。
 - 与 mock 共存：原 `compose_layout` / `compose_pages` 行为不变，真实渲染为独立可调用路径（契约 `LayoutRequest`/`LayoutResult` 相同，替换 mock 时调用方零改动）。
 - 边界：`mock://asset` 底图用确定性占位图；真实图片下载、ffmpeg 视频合成、真实模型/ControlNet 调用仍待 provider 决策。
+
+---
+
+## 10. 本轮补齐：局部视觉/妆造适配框架（2026-12-04）
+
+把产品侧适配规则沉淀为可执行契约 + 服务，三模块拆分为识别 / 决策 / 执行：
+
+| 层 | 实现 | 说明 |
+|----|------|------|
+| 契约 `contracts/adaptation.py` | 8 维度（妆容/发型头饰/服装配饰/面部/身体/光影/背景/特效）、7 规则、4 权限层（固定/半固定/状态/镜头）、4 动作（保持/微调/替换/重构） | `RULE_PRIORITY` 硬约束在前；`DIMENSION_TIER` + `TAG_TIER_OVERRIDE` 表达「表情属状态特征而非固定脸型」；每条目标带保护区域 + 继承/融合/验收约束 |
+| 识别 `identify()` | 结构化 `observations` 或画格 `visualIssues` | 视觉模型接入后只替换取数来源，契约不变 |
+| 决策 `decide()` | 固定特征锁死并记录冲突；严重度 none/minor/major/critical → 保持/微调/替换/重构；按 7 规则优先级排序 | 剧情正确性 > 角色一致性 > 时空 > 连续性（四项硬约束），再情绪 > 审美 > 细节 |
+| 执行 `execute()` | 计划落 `adaptation_plans`（按画格版本化），非保持目标走 `regenerate_panel(mask=...)` → InpaintPort 局部重绘 | 全保持时记 `no_change`，不触发重绘 |
+
+路由：`POST /panels/{id}/adapt`（body: observations/directives/maskImageUrl/protocolId）、`GET /panels/{id}/adaptations`。
+
+回归测试 `test_adaptation_contracts_and_priority`、`test_adaptation_decision_protects_fixed_features_and_orders_by_priority`、`test_adaptation_end_to_end`。本轮新增 3 项 pytest，全仓 66 项 pytest + 四端 `tsc --noEmit` 通过。
+
+边界：识别当前由结构化输入驱动（非真实视觉识别）；局部重绘仍走 InpaintPort 的 mock 实现。真实视觉识别与真实修补模型待 provider 决策。
