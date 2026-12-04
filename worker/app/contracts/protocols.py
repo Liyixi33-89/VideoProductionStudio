@@ -62,6 +62,8 @@ class ProtocolDescriptor(StrictModel):
     response_mapping: dict[str, Any] = Field(alias="responseMapping")
     capabilities: Capabilities
     pricing: Pricing | None = None
+    # 故障转移链：主协议不可用时，按顺序尝试备用协议（FR-11.4）
+    fallback_protocol_ids: list[str] = Field(default_factory=list, alias="fallbackProtocolIds")
 
 
 class ImageGenerationRequest(StrictModel):

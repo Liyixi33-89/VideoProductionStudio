@@ -63,6 +63,7 @@ export const WorkflowEventTypeSchema = z.enum([
   'budget.exceeded',
   'render.started',
   'render.completed',
+  'provider.failover',
   'run.completed',
   'run.failed',
   'run.cancelled',

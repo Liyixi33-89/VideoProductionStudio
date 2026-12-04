@@ -330,3 +330,54 @@ async def test_styles_contract_roundtrip():
     assert style.prompt_prefix == "watercolor"
     assert style.model_dump(by_alias=True)["promptPrefix"] == "watercolor"
     assert style.builtin is False
+
+
+def _make_proto(pid: str, *, fallback: list[str] | None = None, i2v: bool = False) -> ProtocolDescriptor:
+    return ProtocolDescriptor.model_validate({
+        "id": pid,
+        "name": pid,
+        "mode": "custom",
+        "baseUrl": f"https://{pid}.example/v1",
+        "authScheme": "bearer",
+        "requestMapping": {},
+        "responseMapping": {},
+        "capabilities": {
+            "supportsRefImages": False,
+            "supportsImageToVideo": i2v,
+        },
+        "fallbackProtocolIds": fallback or [],
+    })
+
+
+def test_failover_chain_resolves_in_order():
+    """故障转移链：主协议在前，备用按声明顺序，去重排除主协议。"""
+    from app.modules.protocols.failover import resolve_failover_chain
+
+    primary = _make_proto("a", fallback=["b", "c", "b", "a"])
+    registry = {
+        "a": primary,
+        "b": _make_proto("b"),
+        "c": _make_proto("c"),
+    }
+    chain = resolve_failover_chain(primary, registry)
+    assert [p.id for p in chain] == ["a", "b", "c"]
+
+
+def test_failover_chain_missing_fallback_raises():
+    """备用协议未注册时抛错，不静默跳过。"""
+    from app.modules.protocols.failover import FailoverResolutionError, resolve_failover_chain
+
+    primary = _make_proto("a", fallback=["ghost"])
+    with pytest.raises(FailoverResolutionError):
+        resolve_failover_chain(primary, {"a": primary})
+
+
+def test_failover_candidates_by_capability():
+    """按能力筛选：仅返回声明 supportsImageToVideo=True 的候选。"""
+    from app.modules.protocols.failover import candidates_for_capability
+
+    a = _make_proto("a", i2v=False)
+    b = _make_proto("b", i2v=True)
+    c = _make_proto("c", i2v=True)
+    picked = candidates_for_capability([a, b, c], "supports_image_to_video")
+    assert [p.id for p in picked] == ["b", "c"]

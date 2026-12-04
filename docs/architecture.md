@@ -96,6 +96,18 @@ StoryBible (vN)  ──注入──>  KeyframeSpec (每镜)  ──锚定──>
 - `capabilities()` 声明能力（是否支持参考图、最大时长、是否支持图生视频），不支持则降级并记录。
 - 供应商字段不得进入 `StoryBible` / `Shot` 等业务模型。
 
+### ADR-10：多供应商故障转移（备用协议链）
+
+**决策**：`ProtocolDescriptor` 增加 `fallbackProtocolIds`（有序备用协议 id 列表）。主协议 submit 失败时，按声明顺序逐个尝试备用协议；首个成功即停，全部失败才发 `provider.failover` 事件并终止该作业。
+
+**理由**：供应商会下线（Sora API 已于 2026-09 下线且无一对一替代），任务必须可基于快照重放。故障转移是「Port 隔离」主张的直接落地——不让任何单一供应商变成单点。
+
+**规则**：
+- 备链是主协议上的有序 id 列表，去重且排除主协议自身；引用了未注册的备用 id 时**解析即抛错**，不静默跳过（避免「声明了备用却无声失败」）。
+- 尝试顺序即声明顺序；每次切换写 `provider.failover` 事件（payload 含 `fromProtocolId` / `toProtocolId` / `reason`）。
+- 能力声明优先：可通过 `candidates_for_capability` 按 `capabilities` 字段筛出真正支持该能力的候选。
+- 故障转移不改变 `StoryBible` / `Shot` 等业务模型的供应商无关性；成本按实际调用方记账。
+
 ### ADR-5：事件日志 + hooks 负责「可控」
 
 **决策**：每个阶段写 append-only 事件；hooks 挂进度推送、审批、重试策略与消耗记账。工作流引擎负责「不丢」，事件层负责「可控」。
@@ -246,7 +258,7 @@ StoryBible (vN)  ──注入──>  KeyframeSpec (每镜)  ──锚定──>
 | `WorkflowRun` | `id, projectId, kind(drama\|manga), specVersionId, status, currentStage, checkpointRef` | 一次产线运行，绑定不可变规格快照 |
 | `WorkflowEvent` | `id, runId, type, payload, idempotencyKey, createdAt` | append-only 事件 |
 | `CostLedger` | `id, runId, projectId, shotId?, kind, estimated, actual, currency, createdAt` | 消耗账本（非计费） |
-| `ModelProtocol` | `id, name, mode(builtin\|custom), baseUrl, authScheme, requestMapping, responseMapping, capabilities, pricing` | 协议预设或用户自定义 |
+| `ModelProtocol` | `id, name, mode(builtin\|custom), baseUrl, authScheme, requestMapping, responseMapping, capabilities, pricing, fallbackProtocolIds[]` | 协议预设或用户自定义；`fallbackProtocolIds` 为故障转移备用链 |
 | `UserCredential` | `id, protocolId, apiKeyRef, modelId, createdAt` | 用户自带 Key 的引用（加密存储，不明文落库） |
 
 > **实现状态**：M0 已在 Python `models.py` 落库的表为 `VideoProject / WorkflowRun / WorkflowEvent / CostLedger / ModelProtocol / UserCredential / SpecVersion / Keyframe / VideoClip / MangaPage / MangaPanel / GenerationJob / Series / Episode / Prop`。`KeyframeApproval` 与 `RenderJob` 为设计实体，随 M2/M4 落库；`StoryBible / ShotList / Shot / PanelScript` 作为 `SpecVersion` 内的 JSON 快照承载（非独立表）。`Series / Episode / Prop` 已落库，系列化生产能力（`prd.md` FR-12）随 M6 实现。**规格 JSON 快照在落库前经 `modules/spec/service.py` 的 Pydantic 契约强校验**（`validate_story_bible` / `validate_shot_list` / `validate_panel_script`），`Shot` 的结构化字段不再退化为自由态。
@@ -499,6 +511,7 @@ video.submitted / video.completed / video.failed / video.qc_passed / video.qc_fa
 clip.approval_requested / clip.approved / clip.rejected
 budget.estimated / budget.exceeded
 render.started / render.completed
+provider.failover
 run.completed / run.failed / run.cancelled
 ```
 

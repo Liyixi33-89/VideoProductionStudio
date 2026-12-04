@@ -36,6 +36,8 @@ export const ProtocolDescriptorSchema = z.object({
   responseMapping: z.record(z.unknown()),
   capabilities: CapabilitiesSchema,
   pricing: PricingSchema.optional(),
+  // 故障转移链：主协议不可用时，按顺序尝试备用协议（FR-11.4）
+  fallbackProtocolIds: z.array(z.string()).default([]),
 });
 
 export type ProtocolDescriptor = z.infer<typeof ProtocolDescriptorSchema>;
