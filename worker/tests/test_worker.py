@@ -1087,3 +1087,29 @@ async def test_connection_test_unreachable():
     result = await test_connection(descriptor, timeout=2.0)
     assert result["reachable"] is False
     assert "error" in result or result["statusCode"] is None
+
+
+# ---------- 统一 Port 协议 + 真实 Adapter ----------
+
+
+def test_mock_port_satisfies_generation_port_protocol():
+    """mock 端口实现 GenerationPort 协议（runtime_checkable 结构检查）。"""
+    from app.modules.protocols.port import GenerationPort
+    from app.modules.protocols.mock import mock_image_port
+
+    assert isinstance(mock_image_port, GenerationPort)
+
+
+def test_http_image_adapter_capabilities_and_estimate():
+    """真实 HTTP 适配器：capabilities 与 estimate_cost 契约。"""
+    from app.contracts.protocols import Capabilities, ImageGenerationRequest
+    from app.modules.protocols.http_adapter import HttpImageAdapter
+
+    caps = Capabilities(supportsRefImages=True, supportsImageToVideo=False)
+    adapter = HttpImageAdapter("http://x", "k", "m", caps, 0.05)
+
+    assert adapter.capabilities().supports_ref_images is True
+    est = adapter.estimate_cost(
+        ImageGenerationRequest(prompt="x", refImages=[], aspectRatio="16:9", idemKey="k")
+    )
+    assert est.amount == 0.05
