@@ -16,7 +16,8 @@ from sqlalchemy import select
 
 from ...contracts.spec import PanelScript, ShotList, StoryBible
 from ...db import get_session
-from ...models import SpecVersion, VideoProject
+from ...models import Series, SpecVersion, VideoProject
+from ..series.service import anchors_for_series
 from .llm import LLMConfig, chat_json
 
 
@@ -73,6 +74,28 @@ async def commit_spec(
     校验失败抛 SpecValidationError；项目不存在抛 SpecCommitError。
     """
     bible = validate_story_bible(story_bible)
+
+    # ADR-9：挂靠系列时，画风与角色/场景锚点以系列级真相为准，跨集不重抽身份板。
+    if bible.series_id:
+        async with get_session() as session:
+            series = await session.get(Series, bible.series_id)
+            if series is None:
+                raise SpecValidationError(f"series '{bible.series_id}' not found")
+            anchors = await anchors_for_series(session, bible.series_id)
+        bible.style = series.style
+        char_by_id = {c.get("id"): c for c in anchors["characters"]}
+        loc_by_id = {loc.get("id"): loc for loc in anchors["locations"]}
+        asset_by_char = {a["characterId"]: a["imageUrl"] for a in anchors["characterAssets"]}
+        for character in bible.characters:
+            anchor = char_by_id.get(character.id) or {}
+            image_url = anchor.get("referenceImageUrl") or asset_by_char.get(character.id)
+            if image_url:
+                character.reference_image_url = image_url
+        for location in bible.locations:
+            anchor = loc_by_id.get(location.id) or {}
+            if anchor.get("referenceImageUrl"):
+                location.reference_image_url = anchor["referenceImageUrl"]
+
     shot_instance = validate_shot_list(shot_list) if shot_list is not None else None
     panel_instance = validate_panel_script(panel_script) if panel_script is not None else None
 
