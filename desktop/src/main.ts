@@ -18,13 +18,21 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const GATEWAY_PORT = 4100;
 const WORKER_PORT = 4101;
 
+// 资源路径解析：dev 从源码树上溯；打包后从 process.resourcesPath 读取 extraResources。
+function resolveResource(rel: string): string {
+  if (app.isPackaged) {
+    return path.join(process.resourcesPath, rel);
+  }
+  return path.resolve(__dirname, '../../', rel);
+}
+
 let gatewayProc: ChildProcess | null = null;
 let workerProc: ChildProcess | null = null;
 let mainWindow: BrowserWindow | null = null;
 
 function spawnGateway(): ChildProcess {
   // dev：tsx 直接跑 server 源码（无需预编译）；prod：用 server/dist/index.js。
-  const serverDir = path.resolve(__dirname, '../../server');
+  const serverDir = resolveResource('server');
   const isDev = process.env.VITE_DEV_SERVER_URL != null;
   const cmd = process.execPath;
   const args = isDev
@@ -50,7 +58,7 @@ function spawnGateway(): ChildProcess {
 }
 
 function spawnWorker(): ChildProcess {
-  const workerDir = path.resolve(__dirname, '../../worker');
+  const workerDir = resolveResource('worker');
   // 桌面版 SQLite 落 Electron 用户数据目录，避免写入应用安装目录（只读/污染问题）。
   const userDataDir = app.getPath('userData');
   const dbPath = process.env.WORKER_DATABASE_URL
@@ -106,7 +114,7 @@ function createWindow(): void {
   if (devUrl) {
     void mainWindow.loadURL(devUrl);
   } else {
-    const clientIndex = path.resolve(__dirname, '../../client/dist/index.html');
+    const clientIndex = path.join(resolveResource('client'), 'index.html');
     void mainWindow.loadFile(clientIndex);
   }
 

@@ -23,8 +23,16 @@
     "files": ["dist/**/*"],
     "extraResources": [
       { "from": "../client/dist", "to": "client" },
-      { "from": "../server/dist", "to": "server" },
-      { "from": "../worker", "to": "worker" }
+      {
+        "from": "../server",
+        "to": "server",
+        "filter": ["**/*", "!src/**", "!tsconfig.json", "!package.json", "!**/*.tsbuildinfo"]
+      },
+      {
+        "from": "../worker",
+        "to": "worker",
+        "filter": ["**/*", "!**/__pycache__/**", "!**/.venv/**", "!**/*.pyc", "!**/.pytest_cache/**", "!**/*.db"]
+      }
     ],
     "win": {
       "target": [
