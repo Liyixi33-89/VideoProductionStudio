@@ -49,6 +49,7 @@ from .modules.keyframe.service import (
     reject_keyframe,
     regenerate_keyframe,
 )
+from .modules.video.service import VideoError, generate_videos, list_videos
 
 
 @asynccontextmanager
@@ -206,6 +207,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except KeyframeError as exc:
             return JSONResponse(status_code=409, content={"error": "KEYFRAME_ERROR", "details": str(exc)})
         return JSONResponse(status_code=200, content=view)
+
+    # ---------- M3 视频编排 ----------
+
+    @app.post("/specs/{spec_id}/videos", status_code=201)
+    async def generate_videos_endpoint(spec_id: str) -> Response:
+        """为已逐镜确认的关键帧生成视频片段（FR-6，只处理已确认镜头）。"""
+        try:
+            views = await generate_videos(spec_id)
+        except VideoError as exc:
+            return JSONResponse(status_code=409, content={"error": "VIDEO_ERROR", "details": str(exc)})
+        return JSONResponse(status_code=201, content={"items": views})
+
+    @app.get("/specs/{spec_id}/videos")
+    async def list_videos_endpoint(spec_id: str) -> dict[str, object]:
+        """列出规格下已生成视频片段。"""
+        return {"items": await list_videos(spec_id)}
 
     @app.post("/protocols", status_code=201)
     async def register_protocol(request: Request) -> Response:

@@ -735,3 +735,89 @@ async def test_keyframe_reject_and_regenerate(tmp_path):
     from app.modules.keyframe.service import get_keyframe
     old_view = await get_keyframe(v1_id)
     assert old_view["supersededById"] == v2["id"]
+
+
+# ---------- M3 视频编排 + 消耗记账 ----------
+
+
+@pytest.mark.asyncio
+async def test_video_generation_only_approved_keyframes(tmp_path):
+    """视频编排：只对已确认关键帧生成视频，未确认镜头跳过。"""
+    from app.db import init_engine, init_schema, dispose_engine
+    from app.config import Settings
+    from app.modules.spec.service import approve_spec, commit_spec
+    from app.modules.keyframe.service import approve_keyframe, generate_keyframes
+    from app.modules.video.service import generate_videos
+
+    settings = Settings(database_url=f"sqlite+aiosqlite:///{tmp_path / 'vid.db'}")
+    init_engine(settings)
+    await init_schema()
+
+    from app.models import VideoProject
+    async with get_session() as session:
+        session.add(VideoProject(id="p1", source_text="", status="DRAFTING", created_at="t", updated_at="t"))
+        await session.commit()
+
+    bible = {"id": "b1", "projectId": "p1", "version": 1, "logline": "x", "genre": "drama",
+             "style": "s", "characters": [], "locations": [], "constraints": []}
+    shot_list = {"id": "sl1", "projectId": "p1", "bibleVersionId": "b1", "version": 1,
+                 "shots": [
+                     {"id": "s1", "order": 0, "durationSec": 4.0, "characterIds": [], "visualPrompt": "特写", "motionPrompt": "推近", "shotSize": "close_up"},
+                     {"id": "s2", "order": 1, "durationSec": 3.0, "characterIds": [], "visualPrompt": "全景", "motionPrompt": "", "shotSize": "long"},
+                 ]}
+    spec = await commit_spec("p1", "drama", bible, shot_list=shot_list)
+    await approve_spec(spec.id)
+
+    kfs = await generate_keyframes(spec.id)
+    # 只确认 s1 的关键帧，s2 不确认
+    s1_kf = next(k for k in kfs if k["shotId"] == "s1")
+    await approve_keyframe(s1_kf["id"])
+
+    videos = await generate_videos(spec.id)
+    # 只生成 s1 的视频，s2 被跳过
+    assert len(videos) == 1
+    assert videos[0]["shotId"] == "s1"
+    assert videos[0]["keyframeId"] == s1_kf["id"]
+    assert videos[0]["url"] is not None
+
+    await dispose_engine()
+
+
+@pytest.mark.asyncio
+async def test_video_cost_ledger_recorded(tmp_path):
+    """消耗记账：生成视频后 CostLedger 有记录。"""
+    from app.db import init_engine, init_schema, dispose_engine
+    from app.config import Settings
+    from app.modules.spec.service import approve_spec, commit_spec
+    from app.modules.keyframe.service import approve_keyframe, generate_keyframes
+    from app.modules.video.service import generate_videos
+    from app.models import CostLedger
+    from sqlalchemy import select
+
+    settings = Settings(database_url=f"sqlite+aiosqlite:///{tmp_path / 'vid2.db'}")
+    init_engine(settings)
+    await init_schema()
+
+    from app.models import VideoProject
+    async with get_session() as session:
+        session.add(VideoProject(id="p1", source_text="", status="DRAFTING", created_at="t", updated_at="t"))
+        await session.commit()
+
+    bible = {"id": "b1", "projectId": "p1", "version": 1, "logline": "x", "genre": "drama",
+             "style": "s", "characters": [], "locations": [], "constraints": []}
+    shot_list = {"id": "sl1", "projectId": "p1", "bibleVersionId": "b1", "version": 1,
+                 "shots": [{"id": "s1", "order": 0, "durationSec": 4.0, "characterIds": [], "visualPrompt": "特写", "motionPrompt": "推近"}]}
+    spec = await commit_spec("p1", "drama", bible, shot_list=shot_list)
+    await approve_spec(spec.id)
+    kfs = await generate_keyframes(spec.id)
+    await approve_keyframe(kfs[0]["id"])
+    await generate_videos(spec.id)
+
+    async with get_session() as session:
+        rows = (await session.execute(select(CostLedger).where(CostLedger.project_id == "p1"))).scalars().all()
+        assert len(rows) == 1
+        assert rows[0].kind == "video"
+        assert rows[0].estimated > 0
+        assert rows[0].actual is not None
+
+    await dispose_engine()
