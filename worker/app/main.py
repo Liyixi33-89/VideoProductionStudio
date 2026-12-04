@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 from .config import Settings, load_settings
 from .contracts.protocols import (
     ImageGenerationRequest,
+    InpaintRequest,
     LayoutRequest,
     ProtocolDescriptor,
     TTSRequest,
@@ -23,6 +24,7 @@ from .modules.protocols.mock import (
     ALL_MOCK_PORTS,
     compose_layout,
     mock_image_port,
+    mock_inpaint_port,
     mock_tts_port,
     mock_video_port,
 )
@@ -85,6 +87,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def submit_tts(req: TTSRequest) -> dict[str, object]:
         job = await mock_tts_port.submit(req)
         estimate = mock_tts_port.estimate_cost(req)
+        return {"jobId": job.job_id, "estimate": estimate.model_dump()}
+
+    @app.post("/mock/inpaint/submit", status_code=202)
+    async def submit_inpaint(req: InpaintRequest) -> dict[str, object]:
+        job = await mock_inpaint_port.submit(req)
+        estimate = mock_inpaint_port.estimate_cost(req)
         return {"jobId": job.job_id, "estimate": estimate.model_dump()}
 
     @app.post("/mock/layout/compose", status_code=202)

@@ -210,5 +210,50 @@ class GenerationJob(Base):
     updated_at: Mapped[str] = mapped_column(String)
 
 
+# ---------- 系列 / 剧集 / 资产库（ADR-9 跨集一致性） ----------
+
+
+class Series(Base):
+    __tablename__ = "series"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    title: Mapped[str] = mapped_column(String)
+    genre: Mapped[str] = mapped_column(String)
+    style: Mapped[str] = mapped_column(String)  # 全系列统一画风
+    status: Mapped[str] = mapped_column(String, default="drafting")
+    created_at: Mapped[str] = mapped_column(String)
+    updated_at: Mapped[str] = mapped_column(String)
+
+    episodes: Mapped[list[Episode]] = relationship(back_populates="series")
+
+
+class Episode(Base):
+    __tablename__ = "episodes"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    series_id: Mapped[str] = mapped_column(ForeignKey("series.id"))
+    index: Mapped[int] = mapped_column(Integer)
+    title: Mapped[str] = mapped_column(String)
+    synopsis: Mapped[str] = mapped_column(Text)
+    project_id: Mapped[str] = mapped_column(String)  # 关联 VideoProject
+    status: Mapped[str] = mapped_column(String, default="outline")
+    created_at: Mapped[str] = mapped_column(String)
+
+    series: Mapped[Series] = relationship(back_populates="episodes")
+
+
+class Prop(Base):
+    __tablename__ = "props"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    series_id: Mapped[str] = mapped_column(ForeignKey("series.id"))
+    kind: Mapped[str] = mapped_column(String)  # prop | costume | scene | vehicle | other
+    name: Mapped[str] = mapped_column(String)
+    description: Mapped[str] = mapped_column(Text)
+    reference_image_url: Mapped[str | None] = mapped_column(String, nullable=True)
+    tags: Mapped[list] = mapped_column(JSON, default=list)
+    created_at: Mapped[str] = mapped_column(String)
+
+
 # 避免未使用导入告警（Boolean / Text 等由列定义直接引用）
 _ = (Boolean, Text)

@@ -12,6 +12,7 @@ from ...contracts.protocols import (
     CostEstimate,
     GenerationJob,
     ImageGenerationRequest,
+    InpaintRequest,
     JobStatus,
     LayoutRequest,
     LayoutResult,
@@ -52,7 +53,9 @@ class MockGenerationPort:
     def job_key(self, idem_key: str) -> str:
         return f"mock:{self.kind}:{idem_key}"
 
-    async def submit(self, req: ImageGenerationRequest | VideoGenerationRequest | TTSRequest) -> GenerationJob:
+    async def submit(
+        self, req: ImageGenerationRequest | VideoGenerationRequest | TTSRequest | InpaintRequest
+    ) -> GenerationJob:
         key = self.job_key(req.idem_key)
         async with get_session() as session:
             existing = await session.get(GenerationJobRow, key)
@@ -133,10 +136,18 @@ tts_caps = Capabilities(
     supportsImageToVideo=False,
     supportsVoiceCloning=False,
 )
+inpaint_caps = Capabilities(
+    supportsRefImages=True,
+    maxRefImages=1,
+    supportsImageToVideo=False,
+    supportsInpainting=True,
+    supportsOutpainting=True,
+)
 
 mock_image_port = MockGenerationPort("image", image_caps, 0.04)
 mock_video_port = MockGenerationPort("video", video_caps, 0.5)
 mock_tts_port = MockGenerationPort("tts", tts_caps, 0.01)
+mock_inpaint_port = MockGenerationPort("inpaint", inpaint_caps, 0.02)
 
 
 async def compose_layout(req: LayoutRequest) -> LayoutResult:
@@ -148,4 +159,4 @@ async def compose_layout(req: LayoutRequest) -> LayoutResult:
 
 
 # 供 /mock/jobs/:jobId 查询所有端口的作业
-ALL_MOCK_PORTS = (mock_image_port, mock_video_port, mock_tts_port)
+ALL_MOCK_PORTS = (mock_image_port, mock_video_port, mock_tts_port, mock_inpaint_port)
