@@ -978,6 +978,84 @@ async def test_manga_reject_regenerate_loop(tmp_path):
     await dispose_engine()
 
 
+# ---------- P0 修漂移：角色锚点 / 画风前缀 / 景别气泡契约 ----------
+
+
+@pytest.mark.asyncio
+async def test_manga_injects_character_anchors_and_style_prefix(tmp_path):
+    """D1+D2：画格提示词注入角色 appearance/costume、画风预设前缀，且参考图非空。"""
+    from app.db import init_engine, init_schema, dispose_engine
+    from app.config import Settings
+    from app.modules.spec.service import approve_spec, commit_spec
+    from app.modules.manga.service import generate_panels
+
+    settings = Settings(database_url=f"sqlite+aiosqlite:///{tmp_path / 'anchors.db'}")
+    init_engine(settings)
+    await init_schema()
+
+    from app.models import VideoProject
+    async with get_session() as session:
+        session.add(VideoProject(id="p1", source_text="", status="DRAFTING", created_at="t", updated_at="t"))
+        await session.commit()
+
+    bible = {
+        "id": "b1", "projectId": "p1", "version": 1, "logline": "测试", "genre": "manga",
+        "style": "anime-clean",
+        "characters": [
+            {"id": "c1", "name": "小明", "description": "主角", "appearance": "黑发蓝瞳",
+             "costume": "白衬衫", "referenceImageUrl": "ref://xiaoming"},
+        ],
+        "locations": [], "constraints": [],
+    }
+    panel_script = {
+        "id": "ps1", "projectId": "p1", "bibleVersionId": "b1", "version": 1,
+        "readingDirection": "ltr", "pageSize": "a4",
+        "pages": [{"id": "pg1", "projectId": "p1", "index": 0,
+                   "panels": [{"id": "mp1", "order": 0, "shape": "rect", "visualPrompt": "特写",
+                               "bubbleText": ["你好"], "characterIds": ["c1"]}],
+                   "layoutSpec": {}}],
+    }
+    spec = await commit_spec("p1", "manga", bible, panel_script=panel_script)
+    await approve_spec(spec.id)
+    panels = await generate_panels(spec.id)
+
+    prompt = panels[0]["visualPrompt"]
+    assert "anime style, clean lineart" in prompt  # D2：预设前缀注入
+    assert "黑发蓝瞳" in prompt and "白衬衫" in prompt  # D1：角色锚点注入
+    assert "小明" in prompt
+    assert panels[0]["refImages"] == ["ref://xiaoming"]  # D1：定妆照作为参考图
+
+    await dispose_engine()
+
+
+@pytest.mark.asyncio
+async def test_style_prefix_keyframe_and_free_text_fallback(tmp_path):
+    """D2：短剧关键帧也注入画风前缀；自由文本画风保持兼容。"""
+    from app.modules.keyframe.service import _build_prompt
+
+    preset_bible = {"style": "guofeng-ink", "logline": "江湖", "characters": []}
+    shot = {"characterIds": [], "visualPrompt": "山水"}
+    assert _build_prompt(preset_bible, shot).startswith("chinese ink painting style")
+
+    free_bible = {"style": "赛博朋克风", "logline": "未来", "characters": []}
+    assert "赛博朋克风" in _build_prompt(free_bible, shot)
+
+
+def test_manga_panel_contract_shot_size_and_bubble_type():
+    """D3：MangaPanel 契约含 shotSize / bubbleType / characterIds。"""
+    from app.contracts.spec import MangaPanel
+
+    panel = MangaPanel.model_validate({
+        "id": "mp1", "order": 0, "shape": "rect", "visualPrompt": "特写",
+        "bubbleText": ["哗啦——"], "shotSize": "close_up", "bubbleType": "sfx",
+        "characterIds": ["c1"],
+    })
+    dumped = panel.model_dump(by_alias=True)
+    assert dumped["shotSize"] == "close_up"
+    assert dumped["bubbleType"] == "sfx"
+    assert dumped["characterIds"] == ["c1"]
+
+
 # ---------- WorkflowRun 编排引擎 ----------
 
 

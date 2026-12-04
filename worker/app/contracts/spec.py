@@ -117,12 +117,24 @@ class PanelShape(str, Enum):
     circle = "circle"
 
 
+class BubbleType(str, Enum):
+    """气泡类型：对话/独白/旁白/拟声（FR-10A 结构化分镜）。"""
+
+    dialogue = "dialogue"
+    monologue = "monologue"
+    narration = "narration"
+    sfx = "sfx"
+
+
 class MangaPanel(StrictModel):
     id: str
     order: int = Field(ge=0)
     shape: PanelShape
     visual_prompt: str = Field(alias="visualPrompt")
     bubble_text: list[str] = Field(alias="bubbleText")
+    shot_size: ShotSize | None = Field(default=None, alias="shotSize")
+    bubble_type: BubbleType | None = Field(default=None, alias="bubbleType")
+    character_ids: list[str] = Field(default_factory=list, alias="characterIds")
     image_url: str | None = Field(default=None, alias="imageUrl")
     approved_at: str | None = Field(default=None, alias="approvedAt")
 
@@ -237,6 +249,7 @@ __all__ = [
     "SeriesStatus",
     "Shot",
     "ShotList",
+    "BubbleType",
     "ShotSize",
     "StoryBible",
     "VisualStyle",

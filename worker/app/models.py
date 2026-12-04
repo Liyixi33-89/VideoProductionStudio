@@ -204,6 +204,9 @@ class MangaPanel(Base):
     shape: Mapped[str] = mapped_column(String)
     visual_prompt: Mapped[str] = mapped_column(Text)
     bubble_text: Mapped[list] = mapped_column(JSON)
+    shot_size: Mapped[str | None] = mapped_column(String, nullable=True)
+    bubble_type: Mapped[str | None] = mapped_column(String, nullable=True)
+    ref_images: Mapped[list] = mapped_column(JSON, default=list)  # 角色定妆照锚点（FR-10A.2）
     image_url: Mapped[str | None] = mapped_column(String, nullable=True)
     approved_at: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[str] = mapped_column(String)

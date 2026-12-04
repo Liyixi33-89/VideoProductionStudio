@@ -150,12 +150,18 @@ export type Prop = z.infer<typeof PropSchema>;
 
 export const PanelShapeSchema = z.enum(['rect', 'tall', 'wide', 'circle']);
 
+/** 气泡类型：对话/独白/旁白/拟声（对齐 Pydantic BubbleType） */
+export const BubbleTypeSchema = z.enum(['dialogue', 'monologue', 'narration', 'sfx']);
+
 export const MangaPanelSchema = z.object({
   id: z.string(),
   order: z.number().int().nonnegative(),
   shape: PanelShapeSchema,
   visualPrompt: z.string(),
   bubbleText: z.array(z.string()),
+  shotSize: ShotSizeSchema.optional(),
+  bubbleType: BubbleTypeSchema.optional(),
+  characterIds: z.array(z.string()).default([]),
   imageUrl: z.string().nullable(),
   approvedAt: z.string().nullable(),
 });

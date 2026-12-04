@@ -30,12 +30,19 @@ def _now() -> str:
 
 
 def _build_prompt(story_bible: dict, shot: dict) -> str:
-    """FR-4.1 / FR-5：提示词 = StoryBible 注入 + 景别/运镜 + 角色锚点。"""
+    """FR-4.1 / FR-5 / FR-12.3：提示词 = 画风前缀 + StoryBible 注入 + 景别/运镜 + 角色锚点。"""
+    from ..style.presets import prompt_prefix_for
+
     bible = story_bible
     style = bible.get("style", "")
     logline = bible.get("logline", "")
 
-    parts = [f"{style}。{logline}"]
+    parts: list[str] = []
+    # FR-12.3：style 为预设 id 时注入统一 promptPrefix；自由文本原样保留
+    prefix = prompt_prefix_for(style) if style else None
+    if prefix:
+        parts.append(prefix)
+    parts.append(f"{style}。{logline}")
     # 角色锚点：从 StoryBible 注入本镜角色的外貌锚点（禁止逐镜独立描述）
     shot_character_ids = shot.get("characterIds") or []
     if shot_character_ids:

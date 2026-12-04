@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from ...contracts.spec import VisualStyle
 
+__all__ = ["BUILTIN_STYLES", "get_style", "list_builtin_styles", "prompt_prefix_for"]
+
 BUILTIN_STYLES: list[VisualStyle] = [
     VisualStyle(
         id="anime-clean",
@@ -85,3 +87,13 @@ def get_style(style_id: str) -> VisualStyle | None:
         if style.id == style_id:
             return style
     return None
+
+
+def prompt_prefix_for(style: str) -> str | None:
+    """StoryBible.style 为预设 id 时返回 promptPrefix；自由文本返回 None（FR-12.3）。
+
+    设计：生成侧只认预设 id，不解析自由文本画风，避免把"国风"这类自然语言
+    当成预设 id 误匹配。自由文本仍原样进入提示词，保持向后兼容。
+    """
+    preset = get_style(style.strip())
+    return preset.prompt_prefix if preset is not None else None

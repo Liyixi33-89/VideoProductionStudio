@@ -1,7 +1,7 @@
 # 静态连贯动漫能力核对与差距
 
 > 日期：2026-12-04
-> 状态：**实现状态快照**（随代码更新，改完 P0 后需回写本文结论）
+> 状态：**实现状态快照**（P0 三项已修，2026-12-04；剩余 P1/P2 待办）
 > 关联：`prd.md` FR-10A / FR-12 / FR-13、`architecture.md` ADR-7 / ADR-9、`research/generation-technical-notes.md`
 > 真源说明：功能定义以 `prd.md` 为准，架构以 `architecture.md` 为准；**本文只记录"文档承诺 vs 代码实现"的核对结果**，不修改需求范围。
 > 核对方法：逐项读 worker/client/server 源码取证，标注文件与行号；"✅"表示代码可运行路径已具备，"⚠️"表示有骨架但未接入，"❌"表示代码零实现。
@@ -61,9 +61,9 @@
 
 ---
 
-## 3. 文档与代码不一致（漂移，优先修）
+## 3. 文档与代码不一致（漂移 — 已于 2026-12-04 全部修复）
 
-这三处不是"未做新功能"，而是**文档已经承诺、代码没兑现**，属于修复而非增量开发。
+这三处不是"未做新功能"，而是**文档已经承诺、代码没兑现**，属于修复而非增量开发。以下保留原始问题记录，并附修复结果。
 
 ### D1：动漫产线未注入角色锚点（严重）
 
@@ -76,6 +76,8 @@
   - `keyframe/service.py:229` — `refImages=shot.get("characterIds") or []`
 - 后果：第 1 格与第 10 格的主角是否长一样，当前实现**无法保证**；验收标准"同一剧本导出短剧与动漫，角色形象一致"不成立。
 
+- **✅ 已修（2026-12-04）**：`manga/service.py` 的 `_build_panel_prompt` 按 `panel.characterIds` 从 StoryBible 注入 `appearance`/`costume`，未指定角色时注入全体角色；新增 `_panel_ref_images` 把定妆照 `referenceImageUrl` 传给 `ImageGenerationRequest.refImages`；ORM `MangaPanel.ref_images` 落库，`regenerate_panel` 重绘时复用锚点。回归测试 `test_manga_injects_character_anchors_and_style_prefix`。
+
 ### D2：画风预设 `promptPrefix` 未接入生成链路
 
 - 承诺：`prd.md:271` FR-12.3 —"`StoryBible.style` 引用预设 id，`promptPrefix` 注入每个生成节点"
@@ -86,6 +88,8 @@
   - 生成时 `manga/service.py:37` 与 `keyframe/service.py:35` 读的是 `story_bible.style` **自由文本**，预设前缀从未注入
 - 后果：选了"国风"预设不影响画面，`promptPrefix` / `negativePrompt` 形同虚设。
 
+- **✅ 已修（2026-12-04）**：`style/presets.py` 新增 `prompt_prefix_for(style)`（只认预设 id，自由文本返回 None 保持兼容）；`manga/service.py::_build_panel_prompt` 与 `keyframe/service.py::_build_prompt` 均在提示词前部注入 `promptPrefix`。回归测试 `test_manga_injects_character_anchors_and_style_prefix`、`test_style_prefix_keyframe_and_free_text_fallback`。
+
 ### D3：景别契约两条产线不对称
 
 - 短剧 `contracts/spec.py:96` — `Shot.shot_size: ShotSize | None`
@@ -93,15 +97,17 @@
 - 后果：动漫无法表达"反转前留白用全景、情绪铺垫用特写"，阅读节奏不可控。
 - 性质：契约缺口（非文档撒谎，但 ADR-7 承诺两条产线分镜层各自独立且完整，当前不对称）。
 
+- **✅ 已修（2026-12-04）**：Pydantic `MangaPanel` 增加 `shot_size` / `bubble_type`（新增 `BubbleType` 枚举：dialogue/monologue/narration/sfx）与 `character_ids`；TS Zod `MangaPanelSchema` 同步增加 `shotSize` / `bubbleType` / `characterIds`；ORM 与 `_panel_to_view` 一并落库/投影；生成提示词注入 `景别：` / `气泡：`。回归测试 `test_manga_panel_contract_shot_size_and_bubble_type`。
+
 ---
 
 ## 4. 缺口总表
 
 | 级别 | 项 | 现状 | 处理 |
 |------|-----|------|------|
-| **P0 修漂移** | D1 角色锚点注入 | ❌ | 修 `manga/service.py`：注入 appearance/costume + 传 `referenceImageUrl` 到 `refImages` |
-| **P0 修漂移** | D2 画风前缀接入 | ❌ | 生成时按 `StoryBible.style` 解析 `VisualStyle`，注入 `promptPrefix` |
-| **P0 补契约** | D3 景别 + 气泡类型 | ❌ | `MangaPanel` 加 `shotSize`、`bubbleType: dialogue\|monologue\|narration\|sfx`；Pydantic 与 Zod 双端同步 |
+| **P0 修漂移** | D1 角色锚点注入 | ✅ 已修 | `manga/service.py` 注入 appearance/costume + `referenceImageUrl` → `refImages`；重绘复用锚点 |
+| **P0 修漂移** | D2 画风前缀接入 | ✅ 已修 | `prompt_prefix_for()` 接入 manga/keyframe 生成；自由文本兼容 |
+| **P0 补契约** | D3 景别 + 气泡类型 | ✅ 已修 | `MangaPanel` 加 `shotSize`、`bubbleType`、`characterIds`；Pydantic 与 Zod 双端同步 |
 | P1 | Inpainting 接入动漫产线 | ❌ | `regenerate_panel` 支持 mask，复用 `InpaintPort` |
 | P1 | 构图留白字段 | ❌ | `MangaPanel` 增加留白/气泡锚点约束，注入提示词 |
 | P1 | 页漫智能分格 | ❌ | 基于 panels 自动生成错落布局 |
@@ -124,4 +130,4 @@
 
 - `gap-analysis.md` 已于 2026-12-04 归档、不再更新；本文是其后新增的**实现状态核对**，不替代它。
 - `architecture.md` 仍是架构唯一真源；本文只暴露"代码未兑现文档"的具体位置。
-- 本文随 P0 修复完成后回写：将 D1/D2/D3 标记为已修并附 commit，剩余缺口保留在 §4 总表。
+- P0 三项已于 2026-12-04 修复（45 项 pytest + 全仓 typecheck 通过），提交见 git log；剩余 P1/P2 缺口保留在 §4 总表。

@@ -15,12 +15,13 @@ from datetime import datetime, timezone
 
 from sqlalchemy import select
 
-from ...contracts.protocols import LayoutPanel, LayoutRequest
+from ...contracts.protocols import ImageGenerationRequest, LayoutPanel, LayoutRequest
 from ...db import get_session
 from ...models import MangaPage as MangaPageRow
 from ...models import MangaPanel as MangaPanelRow
 from ...models import RenderJob, SpecVersion
 from ..protocols.mock import compose_layout, mock_image_port
+from ..style.presets import prompt_prefix_for
 
 
 class MangaError(ValueError):
@@ -32,11 +33,48 @@ def _now() -> str:
 
 
 def _build_panel_prompt(story_bible: dict, panel: dict) -> str:
-    """FR-10A.2：画格提示词 = StoryBible 风格 + 视觉描述。"""
+    """FR-10A.2 / FR-12.3：画格提示词 = 画风前缀 + 画风 + 角色锚点 + 视觉描述 + 景别/气泡类型。
+
+    与短剧 keyframe 的 _build_prompt 对齐：从 StoryBible 注入本格角色的
+    appearance/costume（跨格一致性核心），禁止逐格独立描述角色外观。
+    """
     bible = story_bible
     style = bible.get("style", "")
-    parts = [style, panel.get("visualPrompt", "")]
+    parts: list[str] = []
+
+    prefix = prompt_prefix_for(style) if style else None
+    if prefix:
+        parts.append(prefix)
+    parts.append(style)
+
+    # 角色锚点：本格绑定的角色（panel.characterIds），未指定则用 StoryBible 全体角色
+    char_ids = panel.get("characterIds") or []
+    characters = bible.get("characters") or []
+    char_by_id = {c.get("id"): c for c in characters}
+    targets = [char_by_id[cid] for cid in char_ids if cid in char_by_id] if char_ids else characters
+    for char in targets:
+        name = char.get("name", "")
+        appearance = char.get("appearance", "")
+        costume = char.get("costume", "")
+        if appearance or costume:
+            parts.append(f"角色「{name}」：{appearance}，{costume}")
+
+    parts.append(panel.get("visualPrompt", ""))
+    if panel.get("shotSize"):
+        parts.append(f"景别：{panel['shotSize']}")
+    if panel.get("bubbleType"):
+        parts.append(f"气泡：{panel['bubbleType']}")
+
     return "，".join(p for p in parts if p)
+
+
+def _panel_ref_images(story_bible: dict, panel: dict) -> list[str]:
+    """FR-10A.2：本格角色的定妆照（referenceImageUrl）作为锚点参考图。"""
+    char_ids = panel.get("characterIds") or []
+    characters = story_bible.get("characters") or []
+    char_by_id = {c.get("id"): c for c in characters}
+    targets = [char_by_id[cid] for cid in char_ids if cid in char_by_id] if char_ids else characters
+    return [c["referenceImageUrl"] for c in targets if c.get("referenceImageUrl")]
 
 
 async def generate_panels(spec_id: str) -> list[dict]:
@@ -76,8 +114,9 @@ async def generate_panels(spec_id: str) -> list[dict]:
                 if not panel_id:
                     continue
                 prompt = _build_panel_prompt(story_bible, panel)
+                ref_images = _panel_ref_images(story_bible, panel)
                 idem_key = f"{spec_id}:{page_id}:{panel_id}:v1"
-                req = _image_request(prompt, idem_key)
+                req = _image_request(prompt, ref_images, idem_key)
                 job = await mock_image_port.submit(req)
                 await mock_image_port.poll(job.job_id)
                 job = await mock_image_port.poll(job.job_id)
@@ -89,8 +128,11 @@ async def generate_panels(spec_id: str) -> list[dict]:
                     page_id=page_row.id,
                     order=panel.get("order", 0),
                     shape=panel.get("shape", "rect"),
-                    visual_prompt=prompt,  # 存注入风格后的完整提示词（FR-5 一致性）
+                    visual_prompt=prompt,  # 存注入风格+角色锚点后的完整提示词（FR-5 一致性）
                     bubble_text=panel.get("bubbleText") or [],
+                    shot_size=panel.get("shotSize"),
+                    bubble_type=panel.get("bubbleType"),
+                    ref_images=ref_images,
                     image_url=job.result_url,
                     approved_at=None,
                     created_at=_now(),
@@ -140,9 +182,9 @@ async def regenerate_panel(panel_id: str) -> dict:
         if panel.approved_at is not None:
             raise MangaError(f"panel '{panel_id}' already approved")
 
-        # 用原提示词重新生成（同 prompt）
+        # 重绘沿用已注入的完整提示词 + 已落库的角色锚点参考图（跨格一致性）
         idem_key = f"{panel_id}:regenerate"
-        req = _image_request(panel.visual_prompt, idem_key)
+        req = _image_request(panel.visual_prompt, list(panel.ref_images or []), idem_key)
         job = await mock_image_port.submit(req)
         await mock_image_port.poll(job.job_id)
         job = await mock_image_port.poll(job.job_id)
@@ -219,10 +261,14 @@ async def compose_pages(spec_id: str, format: str = "pdf") -> dict:
         }
 
 
-def _image_request(prompt: str, idem_key: str) -> object:
-    from ...contracts.protocols import ImageGenerationRequest
-
-    return ImageGenerationRequest(prompt=prompt, refImages=[], aspectRatio="9:16", idemKey=idem_key)
+def _image_request(prompt: str, ref_images: list[str], idem_key: str) -> ImageGenerationRequest:
+    """构造 ImageGenerationRequest：refImages 携带角色定妆照锚点（FR-10A.2）。"""
+    return ImageGenerationRequest(
+        prompt=prompt,
+        refImages=ref_images,
+        aspectRatio="9:16",
+        idemKey=idem_key,
+    )
 
 
 def _panel_to_view(row: MangaPanelRow) -> dict:
@@ -233,6 +279,9 @@ def _panel_to_view(row: MangaPanelRow) -> dict:
         "shape": row.shape,
         "visualPrompt": row.visual_prompt,
         "bubbleText": row.bubble_text,
+        "shotSize": row.shot_size,
+        "bubbleType": row.bubble_type,
+        "refImages": list(row.ref_images or []),
         "imageUrl": row.image_url,
         "approvedAt": row.approved_at,
     }
