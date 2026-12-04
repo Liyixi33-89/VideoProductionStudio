@@ -630,3 +630,4 @@ VideoProductionStudio/
 - `prd.md`：本架构对应的产品需求文档。
 - `tech-stack.md`：前后端技术栈与 Windows 桌面 exe 交付方案（含双模存储修正）。
 - `research/generation-technical-notes.md`：生成链路技术调研（剧本、人物、场景、视频、音频）。
+- `static-manga-gap.md`：静态连贯动漫能力的**实现状态核对**——记录文档承诺与代码实现的差距（含角色锚点注入、画风前缀接入、景别/气泡类型契约三处待修漂移）。
