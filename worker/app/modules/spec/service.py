@@ -116,3 +116,40 @@ async def commit_spec(
         project.updated_at = now
         await session.commit()
         return row
+
+
+def _spec_to_view(row: SpecVersion) -> dict:
+    """ORM 行 → SpecVersionView（camelCase，对齐 TS 契约）。"""
+    return {
+        "id": row.id,
+        "projectId": row.project_id,
+        "version": row.version,
+        "kind": row.kind,
+        "storyBible": row.story_bible_json,
+        "shotList": row.shot_list_json,
+        "panelScript": row.panel_script_json,
+        "status": row.status,
+        "approvedAt": row.approved_at,
+        "supersededById": row.superseded_by_id,
+        "createdAt": row.created_at,
+    }
+
+
+async def list_specs(project_id: str) -> list[dict]:
+    """按项目列出全部规格快照（版本降序）。"""
+    async with get_session() as session:
+        rows = (
+            await session.execute(
+                select(SpecVersion)
+                .where(SpecVersion.project_id == project_id)
+                .order_by(SpecVersion.version.desc())
+            )
+        ).scalars().all()
+        return [_spec_to_view(r) for r in rows]
+
+
+async def get_spec(spec_id: str) -> dict | None:
+    """按 spec id 读取单个规格快照视图；不存在返回 None。"""
+    async with get_session() as session:
+        row = await session.get(SpecVersion, spec_id)
+        return _spec_to_view(row) if row is not None else None

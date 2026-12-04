@@ -29,7 +29,13 @@ from .modules.protocols.mock import (
     mock_video_port,
 )
 from .modules.protocols.registry import protocol_registry
-from .modules.spec.service import SpecCommitError, SpecValidationError, commit_spec
+from .modules.spec.service import (
+    SpecCommitError,
+    SpecValidationError,
+    commit_spec,
+    get_spec,
+    list_specs,
+)
 from .modules.style.presets import list_builtin_styles
 
 
@@ -87,6 +93,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "status": spec.status,
             },
         )
+
+    @app.get("/projects/{project_id}/specs")
+    async def list_specs_endpoint(project_id: str) -> dict[str, object]:
+        """列出项目全部规格快照（版本降序）。"""
+        return {"items": await list_specs(project_id)}
+
+    @app.get("/specs/{spec_id}")
+    async def get_spec_endpoint(spec_id: str) -> Response:
+        """按 spec id 读取单个规格快照视图。"""
+        view = await get_spec(spec_id)
+        if view is None:
+            return JSONResponse(status_code=404, content={"error": "SPEC_NOT_FOUND"})
+        return JSONResponse(status_code=200, content=view)
 
     @app.post("/protocols", status_code=201)
     async def register_protocol(request: Request) -> Response:

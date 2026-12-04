@@ -474,3 +474,37 @@ async def test_commit_spec_rejects_bad_kind(tmp_path):
         await commit_spec("p1", "drama", _bible_payload(), shot_list=bad)
 
     await dispose_engine()
+
+
+@pytest.mark.asyncio
+async def test_list_and_get_spec(tmp_path):
+    """规格读回：list_specs 版本降序 + get_spec 返回 camelCase 视图。"""
+    from app.db import init_engine, init_schema, dispose_engine
+    from app.config import Settings
+    from app.modules.spec.service import commit_spec, get_spec, list_specs
+
+    settings = Settings(database_url=f"sqlite+aiosqlite:///{tmp_path / 'spec3.db'}")
+    init_engine(settings)
+    await init_schema()
+
+    from app.models import VideoProject
+    async with get_session() as session:
+        session.add(VideoProject(id="p1", source_text="", status="DRAFTING", created_at="t", updated_at="t"))
+        await session.commit()
+
+    v1 = await commit_spec("p1", "drama", _bible_payload(), shot_list=_shot_list_payload())
+    await commit_spec("p1", "drama", _bible_payload(), shot_list=_shot_list_payload())
+
+    items = await list_specs("p1")
+    assert [i["version"] for i in items] == [2, 1]  # 版本降序
+    assert items[0]["kind"] == "drama"
+
+    view = await get_spec(v1.id)
+    assert view is not None
+    assert view["id"] == v1.id
+    assert view["storyBible"]["style"] == "anime-clean"
+    assert view["shotList"]["shots"][0]["shotSize"] == "close_up"
+
+    assert await get_spec("nonexistent") is None
+
+    await dispose_engine()
