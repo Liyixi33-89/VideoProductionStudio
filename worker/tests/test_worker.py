@@ -931,6 +931,53 @@ async def test_manga_generate_approve_compose(tmp_path):
     await dispose_engine()
 
 
+@pytest.mark.asyncio
+async def test_manga_reject_regenerate_loop(tmp_path):
+    """动漫：驳回 → 重绘 → 重新逐格确认（重绘闭环）。"""
+    from app.db import init_engine, init_schema, dispose_engine
+    from app.config import Settings
+    from app.modules.spec.service import approve_spec, commit_spec
+    from app.modules.manga.service import (
+        approve_panel,
+        generate_panels,
+        regenerate_panel,
+        reject_panel,
+    )
+
+    settings = Settings(database_url=f"sqlite+aiosqlite:///{tmp_path / 'manga2.db'}")
+    init_engine(settings)
+    await init_schema()
+
+    from app.models import VideoProject
+    async with get_session() as session:
+        session.add(VideoProject(id="p1", source_text="", status="DRAFTING", created_at="t", updated_at="t"))
+        await session.commit()
+
+    bible = {"id": "b1", "projectId": "p1", "version": 1, "logline": "x", "genre": "manga",
+             "style": "s", "characters": [], "locations": [], "constraints": []}
+    panel_script = {"id": "ps1", "projectId": "p1", "bibleVersionId": "b1", "version": 1,
+                    "readingDirection": "ltr", "pageSize": "a4",
+                    "pages": [{"id": "pg1", "projectId": "p1", "index": 0,
+                               "panels": [{"id": "mp1", "order": 0, "shape": "rect", "visualPrompt": "特写", "bubbleText": ["你好"]}],
+                               "layoutSpec": {}}]}
+    spec = await commit_spec("p1", "manga", bible, panel_script=panel_script)
+    await approve_spec(spec.id)
+
+    panels = await generate_panels(spec.id)
+    panel_id = panels[0]["id"]
+
+    rejected = await reject_panel(panel_id, "构图不对")
+    assert rejected["imageUrl"] is None  # 标记待重绘
+
+    regenerated = await regenerate_panel(panel_id)
+    assert regenerated["imageUrl"] is not None  # 重绘恢复
+
+    approved = await approve_panel(panel_id)
+    assert approved["approvedAt"] is not None
+
+    await dispose_engine()
+
+
 # ---------- WorkflowRun 编排引擎 ----------
 
 
@@ -1113,3 +1160,33 @@ def test_http_image_adapter_capabilities_and_estimate():
         ImageGenerationRequest(prompt="x", refImages=[], aspectRatio="16:9", idemKey="k")
     )
     assert est.amount == 0.05
+
+
+# ---------- FR-1.5 凭证管理 ----------
+
+
+@pytest.mark.asyncio
+async def test_credential_save_reference_and_reject_plaintext(tmp_path):
+    """凭证：保存引用成功，拒绝疑似明文 Key。"""
+    from app.db import init_engine, init_schema, dispose_engine
+    from app.config import Settings
+    from app.modules.credential.service import CredentialError, list_credentials, save_credential
+
+    settings = Settings(database_url=f"sqlite+aiosqlite:///{tmp_path / 'cred.db'}")
+    init_engine(settings)
+    await init_schema()
+
+    # 保存引用
+    view = await save_credential("proto-x", "ref:anthropic", "claude")
+    assert view["apiKeyRef"] == "ref:anthropic"
+    assert view["modelId"] == "claude"
+
+    creds = await list_credentials()
+    assert len(creds) == 1
+    assert "sk-" not in creds[0]["apiKeyRef"]
+
+    # 拒绝疑似明文
+    with pytest.raises(CredentialError):
+        await save_credential("proto-y", "sk-ant-api03-abcdefghijklmnopqrstuvwxyz123456", "claude")
+
+    await dispose_engine()

@@ -57,6 +57,7 @@ from .modules.manga.service import (
     approve_panel,
     compose_pages,
     generate_panels,
+    regenerate_panel,
     reject_panel,
 )
 from .modules.workflow.service import (
@@ -66,6 +67,11 @@ from .modules.workflow.service import (
     list_runs,
     record_event,
     start_run,
+)
+from .modules.credential.service import (
+    CredentialError,
+    list_credentials,
+    save_credential,
 )
 
 
@@ -282,6 +288,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return JSONResponse(status_code=409, content={"error": "MANGA_ERROR", "details": str(exc)})
         return JSONResponse(status_code=200, content=view)
 
+    @app.post("/panels/{panel_id}/regenerate", status_code=200)
+    async def regenerate_panel_endpoint(panel_id: str) -> Response:
+        """重绘被驳回的画格（FR-10A.3 闭环）。"""
+        try:
+            view = await regenerate_panel(panel_id)
+        except MangaError as exc:
+            return JSONResponse(status_code=409, content={"error": "MANGA_ERROR", "details": str(exc)})
+        return JSONResponse(status_code=200, content=view)
+
     @app.post("/specs/{spec_id}/compose-pages", status_code=201)
     async def compose_pages_endpoint(spec_id: str, request: Request) -> Response:
         """气泡排版 + 导出（FR-10A.4/10A.5）。"""
@@ -329,6 +344,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def list_runs_endpoint(project_id: str | None = None) -> dict[str, object]:
         """FR-10 运行记录只读列表。"""
         return {"items": await list_runs(project_id)}
+
+    # ---------- FR-1.5 凭证管理（只存引用） ----------
+
+    @app.post("/credentials", status_code=201)
+    async def save_credential_endpoint(request: Request) -> Response:
+        """保存凭证引用（不明文，FR-1.5）。"""
+        try:
+            payload = await request.json()
+            view = await save_credential(
+                payload.get("protocolId", ""),
+                payload.get("apiKeyRef", ""),
+                payload.get("modelId", ""),
+            )
+        except CredentialError as exc:
+            return JSONResponse(status_code=400, content={"error": "INVALID_CREDENTIAL", "details": str(exc)})
+        return JSONResponse(status_code=201, content=view)
+
+    @app.get("/credentials")
+    async def list_credentials_endpoint() -> dict[str, object]:
+        return {"items": await list_credentials()}
 
     @app.post("/protocols", status_code=201)
     async def register_protocol(request: Request) -> Response:

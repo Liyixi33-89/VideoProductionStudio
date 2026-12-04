@@ -126,8 +126,31 @@ async def reject_panel(panel_id: str, reason: str) -> dict:
         # 驳回通过重绘体现：本实现记录后等待重绘，简单起见清空 image_url 标记待重绘
         if panel.approved_at is not None:
             raise MangaError(f"panel '{panel_id}' already approved")
-        # 记录驳回（用 bubble_text 附加原因不优雅，这里用面板记录暂存；完整版应有 rejection 表）
         panel.image_url = None  # 标记待重绘
+        await session.commit()
+        return _panel_to_view(panel)
+
+
+async def regenerate_panel(panel_id: str) -> dict:
+    """重绘一个被驳回的画格（恢复 image_url，等待再次逐格确认）。"""
+    async with get_session() as session:
+        panel = await session.get(MangaPanelRow, panel_id)
+        if panel is None:
+            raise MangaError(f"panel '{panel_id}' not found")
+        if panel.approved_at is not None:
+            raise MangaError(f"panel '{panel_id}' already approved")
+
+        # 用原提示词重新生成（同 prompt）
+        idem_key = f"{panel_id}:regenerate"
+        req = _image_request(panel.visual_prompt, idem_key)
+        job = await mock_image_port.submit(req)
+        await mock_image_port.poll(job.job_id)
+        job = await mock_image_port.poll(job.job_id)
+        if job.status.value != "done":
+            raise MangaError(f"panel regeneration failed: {job.status.value}")
+
+        panel.image_url = job.result_url
+        panel.approved_at = None  # 重绘后需重新逐格确认
         await session.commit()
         return _panel_to_view(panel)
 
