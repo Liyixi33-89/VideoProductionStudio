@@ -10,7 +10,8 @@
   "scripts": {
     "dev": "pnpm --filter @vps/server dev",
     "dev:worker": "uv run --directory worker python -m uvicorn app.main:create_app --factory --reload --port 4101",
-    "build": "pnpm --filter @vps/shared build && pnpm --filter @vps/server build",
+    "dev:client": "pnpm --filter @vps/client dev",
+    "build": "pnpm --filter @vps/shared build && pnpm --filter @vps/server build && pnpm --filter @vps/client build",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test && pnpm test:worker",
     "test:worker": "uv run --directory worker --extra dev python -m pytest -q",
