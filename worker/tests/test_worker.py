@@ -1027,3 +1027,63 @@ async def test_workflow_manga_first_stage(tmp_path):
     assert run["kind"] == "manga"
 
     await dispose_engine()
+
+
+@pytest.mark.asyncio
+async def test_list_runs_projection(tmp_path):
+    """FR-10 运行记录只读列表：投影含状态/消耗/来源路由。"""
+    from app.db import init_engine, init_schema, dispose_engine
+    from app.config import Settings
+    from app.modules.spec.service import approve_spec, commit_spec
+    from app.modules.workflow.service import list_runs, start_run
+
+    settings = Settings(database_url=f"sqlite+aiosqlite:///{tmp_path / 'wf3.db'}")
+    init_engine(settings)
+    await init_schema()
+
+    from app.models import VideoProject
+    async with get_session() as session:
+        session.add(VideoProject(id="p1", source_text="", status="DRAFTING", created_at="t", updated_at="t"))
+        await session.commit()
+
+    bible = {"id": "b1", "projectId": "p1", "version": 1, "logline": "x", "genre": "drama",
+             "style": "s", "characters": [], "locations": [], "constraints": []}
+    shot_list = {"id": "sl1", "projectId": "p1", "bibleVersionId": "b1", "version": 1,
+                 "shots": [{"id": "s1", "order": 0, "durationSec": 4.0, "characterIds": [], "visualPrompt": "特写", "motionPrompt": "推近"}]}
+    spec = await commit_spec("p1", "drama", bible, shot_list=shot_list)
+    await approve_spec(spec.id)
+    await start_run(spec.id)
+
+    runs = await list_runs("p1")
+    assert len(runs) == 1
+    assert runs[0]["status"] == "KEYFRAMING"
+    assert runs[0]["sourceRoute"] == f"/projects/p1/specs/{spec.id}"
+    assert "totalCost" in runs[0]
+    assert "keyframeCount" in runs[0]
+    assert "clipCount" in runs[0]
+
+    await dispose_engine()
+
+
+# ---------- FR-1.1 连接测试 ----------
+
+
+@pytest.mark.asyncio
+async def test_connection_test_unreachable():
+    """连接测试：不可达 base_url 返回 reachable=False。"""
+    from app.contracts.protocols import ProtocolDescriptor
+    from app.modules.protocols.connection import test_connection
+
+    descriptor = ProtocolDescriptor.model_validate({
+        "id": "test-x",
+        "name": "test",
+        "mode": "custom",
+        "baseUrl": "http://127.0.0.1:1",
+        "authScheme": "bearer",
+        "requestMapping": {},
+        "responseMapping": {},
+        "capabilities": {"supportsRefImages": False, "supportsImageToVideo": False},
+    })
+    result = await test_connection(descriptor, timeout=2.0)
+    assert result["reachable"] is False
+    assert "error" in result or result["statusCode"] is None

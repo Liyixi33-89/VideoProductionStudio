@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from ...db import get_session
 from ...models import SpecVersion, WorkflowEvent, WorkflowRun
@@ -171,6 +171,69 @@ async def list_events(run_id: str) -> list[dict]:
             )
         ).scalars().all()
         return [_event_to_view(r) for r in rows]
+
+
+async def list_runs(project_id: str | None = None) -> list[dict]:
+    """FR-10：运行记录只读列表（投影：状态/进度/消耗/错误/来源路由）。
+
+    不包含任何可改变任务状态的按钮（只读）；失败/暂停记录保留稳定来源路由。
+    """
+    from ...models import CostLedger, Keyframe, VideoClip
+
+    async with get_session() as session:
+        query = select(WorkflowRun).order_by(WorkflowRun.created_at.desc())
+        if project_id:
+            query = query.where(WorkflowRun.project_id == project_id)
+        runs = (await session.execute(query)).scalars().all()
+
+        views: list[dict] = []
+        for run in runs:
+            # 聚合消耗
+            total_cost = await session.scalar(
+                select(func.coalesce(func.sum(CostLedger.actual), 0.0)).where(CostLedger.run_id == run.id)
+            )
+            # 进度：已确认关键帧数 / 视频片段数
+            keyframe_count = await session.scalar(
+                select(func.count(Keyframe.id)).where(
+                    Keyframe.id.like(f"{run.spec_version_id}:%")
+                )
+            )
+            clip_count = await session.scalar(
+                select(func.count(VideoClip.id)).where(
+                    VideoClip.id.like(f"{run.spec_version_id}:%")
+                )
+            )
+
+            # 最近错误事件
+            last_error = (
+                await session.execute(
+                    select(WorkflowEvent)
+                    .where(
+                        WorkflowEvent.run_id == run.id,
+                        WorkflowEvent.type.in_(["run.failed", "keyframe.failed", "video.failed"]),
+                    )
+                    .order_by(WorkflowEvent.created_at.desc())
+                    .limit(1)
+                )
+            ).scalars().first()
+
+            views.append({
+                "id": run.id,
+                "projectId": run.project_id,
+                "kind": run.kind,
+                "status": run.status,
+                "currentStage": run.current_stage,
+                "totalCost": float(total_cost or 0.0),
+                "keyframeCount": int(keyframe_count or 0),
+                "clipCount": int(clip_count or 0),
+                "lastError": last_error.payload if last_error else None,
+                # 稳定来源路由：失败/暂停可跳转回源页面
+                "sourceRoute": f"/projects/{run.project_id}/specs/{run.spec_version_id}",
+                "createdAt": run.created_at,
+                "updatedAt": run.updated_at,
+            })
+
+        return views
 
 
 def _hash_payload(payload: dict) -> str:

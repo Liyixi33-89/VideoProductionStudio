@@ -28,6 +28,7 @@ from .modules.protocols.mock import (
     mock_tts_port,
     mock_video_port,
 )
+from .modules.protocols.connection import test_connection
 from .modules.protocols.registry import protocol_registry
 from .modules.spec.service import (
     SpecCommitError,
@@ -62,6 +63,7 @@ from .modules.workflow.service import (
     WorkflowError,
     get_run,
     list_events,
+    list_runs,
     record_event,
     start_run,
 )
@@ -323,6 +325,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def list_events_endpoint(run_id: str) -> dict[str, object]:
         return {"items": await list_events(run_id)}
 
+    @app.get("/runs")
+    async def list_runs_endpoint(project_id: str | None = None) -> dict[str, object]:
+        """FR-10 运行记录只读列表。"""
+        return {"items": await list_runs(project_id)}
+
     @app.post("/protocols", status_code=201)
     async def register_protocol(request: Request) -> Response:
         try:
@@ -340,6 +347,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not protocol_registry.unregister(descriptor_id):
             return JSONResponse(status_code=404, content={"error": "PROTOCOL_NOT_FOUND"})
         return Response(status_code=204)
+
+    @app.post("/protocols/{descriptor_id}/test-connection", status_code=200)
+    async def test_connection_endpoint(descriptor_id: str) -> Response:
+        """协议连接测试（FR-1.1）。"""
+        descriptor = protocol_registry.get(descriptor_id)
+        if descriptor is None:
+            return JSONResponse(status_code=404, content={"error": "PROTOCOL_NOT_FOUND"})
+        result = await test_connection(descriptor)
+        return JSONResponse(status_code=200, content=result)
 
     @app.post("/mock/image/submit", status_code=202)
     async def submit_image(req: ImageGenerationRequest) -> dict[str, object]:

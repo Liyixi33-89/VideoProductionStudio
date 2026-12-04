@@ -4,6 +4,7 @@ from .service import (
     WorkflowError,
     get_run,
     list_events,
+    list_runs,
     record_event,
     start_run,
 )
@@ -12,6 +13,7 @@ __all__ = [
     "WorkflowError",
     "get_run",
     "list_events",
+    "list_runs",
     "record_event",
     "start_run",
 ]
