@@ -17,6 +17,7 @@ from .protocols import (
     VideoGenerationRequest,
 )
 from .spec import (
+    BubbleAnchor,
     BubbleType,
     CameraMovement,
     Character,
@@ -42,6 +43,7 @@ from .spec import (
 )
 
 __all__ = [
+    "BubbleAnchor",
     "BubbleType",
     "CameraMovement",
     "Capabilities",

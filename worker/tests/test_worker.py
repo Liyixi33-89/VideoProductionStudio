@@ -1056,6 +1056,93 @@ def test_manga_panel_contract_shot_size_and_bubble_type():
     assert dumped["characterIds"] == ["c1"]
 
 
+# ---------- P1：Inpainting 接入 / 构图留白 / 智能分格 ----------
+
+
+def test_auto_layout_page_and_webtoon():
+    """P1 页漫智能分格：页漫错落双列、条漫单列垂直堆叠。"""
+    from app.modules.manga.service import auto_layout
+
+    panels = [
+        {"id": "p1", "order": 0, "shape": "wide"},
+        {"id": "p2", "order": 1, "shape": "tall"},
+        {"id": "p3", "order": 2, "shape": "rect"},
+    ]
+    page = auto_layout(panels, page_size="a4", reading_direction="ltr")
+    assert page["mode"] == "page"
+    assert [c["order"] for c in page["cells"]] == [0, 1, 2]
+    assert page["cells"][0]["w"] > page["cells"][1]["w"]  # wide 比 tall 宽
+
+    webtoon = auto_layout(panels, page_size="webtoon", reading_direction="vertical")
+    assert webtoon["mode"] == "webtoon"
+    assert all(c["x"] == 0.0 and c["w"] == 1.0 for c in webtoon["cells"])
+    assert webtoon["cells"][1]["y"] > webtoon["cells"][0]["y"]
+
+
+@pytest.mark.asyncio
+async def test_manga_inpaint_and_degrade(tmp_path):
+    """P1：有 mask 走 inpaint；协议不支持时降级整图重绘并记录原因。"""
+    from app.db import init_engine, init_schema, dispose_engine
+    from app.config import Settings
+    from app.modules.spec.service import approve_spec, commit_spec
+    from app.modules.manga.service import generate_panels, regenerate_panel, reject_panel
+
+    settings = Settings(database_url=f"sqlite+aiosqlite:///{tmp_path / 'inpaint.db'}")
+    init_engine(settings)
+    await init_schema()
+
+    from app.models import VideoProject
+    async with get_session() as session:
+        session.add(VideoProject(id="p1", source_text="", status="DRAFTING", created_at="t", updated_at="t"))
+        await session.commit()
+
+    bible = {"id": "b1", "projectId": "p1", "version": 1, "logline": "x", "genre": "manga",
+             "style": "s", "characters": [], "locations": [], "constraints": []}
+    panel_script = {
+        "id": "ps1", "projectId": "p1", "bibleVersionId": "b1", "version": 1,
+        "readingDirection": "ltr", "pageSize": "a4",
+        "pages": [{"id": "pg1", "projectId": "p1", "index": 0,
+                   "panels": [{"id": "mp1", "order": 0, "shape": "rect", "visualPrompt": "特写", "bubbleText": [],
+                               "bubbleAnchor": "top_right"}],
+                   "layoutSpec": {}}],
+    }
+    spec = await commit_spec("p1", "manga", bible, panel_script=panel_script)
+    await approve_spec(spec.id)
+    panels = await generate_panels(spec.id)
+    pid = panels[0]["id"]
+    assert "top_right 区域留空" in panels[0]["visualPrompt"]  # 构图留白注入
+
+    await reject_panel(pid, "眼神不对")
+    # 支持 inpaint 的协议
+    result = await regenerate_panel(pid, mask_image_url="mask://eyes", protocol_id="gemini-compatible")
+    assert result["regenerateMode"] == "inpaint"
+    assert result["degradeReason"] is None
+
+    # 降级：不支持 inpaint 的协议
+    await reject_panel(pid, "再来一次")
+    degraded = await regenerate_panel(pid, mask_image_url="mask://eyes", protocol_id="openai-compatible")
+    assert degraded["regenerateMode"] == "full"
+    assert "does not support inpainting" in degraded["degradeReason"]
+
+    await dispose_engine()
+
+
+def test_manga_panel_composition_contract():
+    """P1 构图留白字段双端契约：bubblePosition / bubbleAnchor / layoutHint。"""
+    from app.contracts.spec import MangaPanel
+
+    panel = MangaPanel.model_validate({
+        "id": "mp1", "order": 0, "shape": "rect", "visualPrompt": "特写", "bubbleText": [],
+        "bubblePosition": {"x": 0.7, "y": 0.3},
+        "bubbleAnchor": "top_right",
+        "layoutHint": {"negativeSpace": "右上留天空"},
+    })
+    dumped = panel.model_dump(by_alias=True)
+    assert dumped["bubbleAnchor"] == "top_right"
+    assert dumped["bubblePosition"]["x"] == 0.7
+    assert dumped["layoutHint"]["negativeSpace"] == "右上留天空"
+
+
 # ---------- WorkflowRun 编排引擎 ----------
 
 

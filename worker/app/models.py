@@ -206,8 +206,12 @@ class MangaPanel(Base):
     bubble_text: Mapped[list] = mapped_column(JSON)
     shot_size: Mapped[str | None] = mapped_column(String, nullable=True)
     bubble_type: Mapped[str | None] = mapped_column(String, nullable=True)
+    bubble_position: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # 气泡锚点 {x,y}
+    layout_hint: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # 构图留白约束
     ref_images: Mapped[list] = mapped_column(JSON, default=list)  # 角色定妆照锚点（FR-10A.2）
     image_url: Mapped[str | None] = mapped_column(String, nullable=True)
+    regenerate_mode: Mapped[str | None] = mapped_column(String, nullable=True)  # full | inpaint
+    degrade_reason: Mapped[str | None] = mapped_column(String, nullable=True)  # 降级原因（FR-13.3）
     approved_at: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[str] = mapped_column(String)
 

@@ -15,12 +15,19 @@ from datetime import datetime, timezone
 
 from sqlalchemy import select
 
-from ...contracts.protocols import ImageGenerationRequest, LayoutPanel, LayoutRequest
+from ...contracts.protocols import (
+    ImageGenerationRequest,
+    InpaintRequest,
+    LayoutPanel,
+    LayoutRequest,
+    MaskMode,
+)
 from ...db import get_session
 from ...models import MangaPage as MangaPageRow
 from ...models import MangaPanel as MangaPanelRow
 from ...models import RenderJob, SpecVersion
-from ..protocols.mock import compose_layout, mock_image_port
+from ..protocols.mock import compose_layout, mock_image_port, mock_inpaint_port
+from ..protocols.registry import protocol_registry
 from ..style.presets import prompt_prefix_for
 
 
@@ -30,6 +37,68 @@ class MangaError(ValueError):
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+# ---------- 页漫智能分格（P1） ----------
+
+# 各画格形状在页面中的相对尺寸（宽/高，单位：归一化网格）
+_SHAPE_SIZE: dict[str, tuple[float, float]] = {
+    "rect": (1.0, 1.0),
+    "tall": (0.6, 1.6),
+    "wide": (1.6, 0.6),
+    "circle": (0.9, 0.9),
+}
+
+
+def auto_layout(panels: list[dict], page_size: str = "a4", reading_direction: str = "ltr") -> dict:
+    """基于画格形状与顺序自动生成错落布局（FR-10A.4 智能分格）。
+
+    - 条漫（webtoon / vertical）：单列垂直堆叠，每格默认通栏。
+    - 页漫（a4）：交替左右错位排布，tall 占窄栏、wide 占宽栏，形成节奏。
+    - 生成结果写入 `MangaPage.layout_spec`，供排版层消费；显式 layoutSpec 优先。
+    """
+    if not panels:
+        return {"mode": page_size, "direction": reading_direction, "cells": []}
+
+    vertical = page_size == "webtoon" or reading_direction == "vertical"
+    cells: list[dict] = []
+    cursor_y = 0.0
+
+    for index, panel in enumerate(panels):
+        shape = panel.get("shape", "rect")
+        w, h = _SHAPE_SIZE.get(shape, (1.0, 1.0))
+        if vertical:
+            cell = {
+                "panelId": panel.get("id"),
+                "order": panel.get("order", index),
+                "shape": shape,
+                "x": 0.0,
+                "y": round(cursor_y, 3),
+                "w": 1.0,
+                "h": h,
+            }
+            cursor_y += h
+        else:
+            # 页漫：偶数列靠左、奇数列靠右，避免整齐网格的呆板感
+            col = 0.0 if index % 2 == 0 else round(1.0 - w, 3)
+            cell = {
+                "panelId": panel.get("id"),
+                "order": panel.get("order", index),
+                "shape": shape,
+                "x": col,
+                "y": round(cursor_y, 3),
+                "w": w,
+                "h": h,
+            }
+            cursor_y += h if index % 2 else 0.0
+
+        cells.append(cell)
+
+    return {
+        "mode": "webtoon" if vertical else "page",
+        "direction": reading_direction,
+        "cells": cells,
+    }
 
 
 def _build_panel_prompt(story_bible: dict, panel: dict) -> str:
@@ -65,6 +134,14 @@ def _build_panel_prompt(story_bible: dict, panel: dict) -> str:
     if panel.get("bubbleType"):
         parts.append(f"气泡：{panel['bubbleType']}")
 
+    # 构图留白（P1）：为气泡/字幕预留空白，避免文字压住画面主体
+    anchor = panel.get("bubbleAnchor")
+    if anchor:
+        parts.append(f"构图留白：{anchor} 区域留空供对白气泡使用")
+    hint = panel.get("layoutHint") or {}
+    if hint.get("negativeSpace"):
+        parts.append(f"留白要求：{hint['negativeSpace']}")
+
     return "，".join(p for p in parts if p)
 
 
@@ -96,19 +173,25 @@ async def generate_panels(spec_id: str) -> list[dict]:
             page_id = page.get("id")
             if not page_id:
                 continue
+            # 智能分格（P1）：显式 layoutSpec 优先，缺失时按形状/顺序自动生成错落布局
+            panels = page.get("panels", [])
+            layout_spec = page.get("layoutSpec") or auto_layout(
+                panels,
+                page_size=spec.panel_script_json.get("pageSize", "a4"),
+                reading_direction=spec.panel_script_json.get("readingDirection", "ltr"),
+            )
             # 建页面行
             page_row = MangaPageRow(
                 id=f"{spec_id}:{page_id}",
                 project_id=spec.project_id,
                 page_index=page.get("index", 0),
-                layout_spec=page.get("layoutSpec") or {},
+                layout_spec=layout_spec,
                 status="generating",
                 created_at=_now(),
             )
             session.add(page_row)
             await session.commit()
 
-            panels = page.get("panels", [])
             for panel in panels:
                 panel_id = panel.get("id")
                 if not panel_id:
@@ -132,6 +215,8 @@ async def generate_panels(spec_id: str) -> list[dict]:
                     bubble_text=panel.get("bubbleText") or [],
                     shot_size=panel.get("shotSize"),
                     bubble_type=panel.get("bubbleType"),
+                    bubble_position=panel.get("bubblePosition"),
+                    layout_hint=panel.get("layoutHint"),
                     ref_images=ref_images,
                     image_url=job.result_url,
                     approved_at=None,
@@ -173,8 +258,19 @@ async def reject_panel(panel_id: str, reason: str) -> dict:
         return _panel_to_view(panel)
 
 
-async def regenerate_panel(panel_id: str) -> dict:
-    """重绘一个被驳回的画格（恢复 image_url，等待再次逐格确认）。"""
+async def regenerate_panel(
+    panel_id: str,
+    mask_image_url: str | None = None,
+    mask_mode: MaskMode = MaskMode.replace,
+    protocol_id: str | None = None,
+) -> dict:
+    """重绘被驳回的画格（FR-10A.3 / FR-13）。
+
+    - 无 mask：整图重绘（沿用旧行为）。
+    - 有 mask：优先走 InpaintPort 局部重绘；协议不支持 `supportsInpainting`
+      时降级整图重绘并记 `degradeReason`（FR-13.3）。
+    均需重新逐格确认。
+    """
     async with get_session() as session:
         panel = await session.get(MangaPanelRow, panel_id)
         if panel is None:
@@ -182,16 +278,46 @@ async def regenerate_panel(panel_id: str) -> dict:
         if panel.approved_at is not None:
             raise MangaError(f"panel '{panel_id}' already approved")
 
-        # 重绘沿用已注入的完整提示词 + 已落库的角色锚点参考图（跨格一致性）
-        idem_key = f"{panel_id}:regenerate"
-        req = _image_request(panel.visual_prompt, list(panel.ref_images or []), idem_key)
-        job = await mock_image_port.submit(req)
-        await mock_image_port.poll(job.job_id)
-        job = await mock_image_port.poll(job.job_id)
+        prompt = panel.visual_prompt
+        ref_images = list(panel.ref_images or [])
+        degrade_reason: str | None = None
+        port = mock_image_port
+        mode = "full"
+
+        if mask_image_url:
+            descriptor = protocol_registry.get(protocol_id) if protocol_id else None
+            supports_inpaint = descriptor is not None and descriptor.capabilities.supports_inpainting is True
+            if supports_inpaint:
+                req = InpaintRequest(
+                    sourceImageUrl=panel.image_url or "",
+                    maskImageUrl=mask_image_url,
+                    prompt=prompt,
+                    maskMode=mask_mode,
+                    refImages=ref_images,
+                    idemKey=f"{panel_id}:inpaint",
+                )
+                job = await mock_inpaint_port.submit(req)
+                port = mock_inpaint_port
+                mode = "inpaint"
+            else:
+                # FR-13.3：能力不支持 → 降级整图重绘并记录原因
+                degrade_reason = (
+                    f"protocol '{protocol_id or 'default'}' does not support inpainting; "
+                    "fell back to full redraw"
+                )
+
+        if mode == "full":
+            req = _image_request(prompt, ref_images, f"{panel_id}:regenerate")
+            job = await mock_image_port.submit(req)
+
+        await port.poll(job.job_id)
+        job = await port.poll(job.job_id)
         if job.status.value != "done":
             raise MangaError(f"panel regeneration failed: {job.status.value}")
 
         panel.image_url = job.result_url
+        panel.regenerate_mode = mode
+        panel.degrade_reason = degrade_reason
         panel.approved_at = None  # 重绘后需重新逐格确认
         await session.commit()
         return _panel_to_view(panel)
@@ -219,10 +345,12 @@ async def compose_pages(spec_id: str, format: str = "pdf") -> dict:
                 row_id = f"{spec_id}:{page_id}:{panel_id}"
                 row = await session.get(MangaPanelRow, row_id)
                 if row is not None and row.approved_at is not None and row.image_url:
+                    layout = row.bubble_position or {"x": 0.5, "y": 0.85}
                     approved_panels.append({
                         "imageUrl": row.image_url,
                         "shape": row.shape,
                         "bubbleText": row.bubble_text,
+                        "bubblePosition": layout,
                     })
 
         if not approved_panels:
@@ -281,7 +409,11 @@ def _panel_to_view(row: MangaPanelRow) -> dict:
         "bubbleText": row.bubble_text,
         "shotSize": row.shot_size,
         "bubbleType": row.bubble_type,
+        "bubblePosition": row.bubble_position,
+        "layoutHint": row.layout_hint,
         "refImages": list(row.ref_images or []),
         "imageUrl": row.image_url,
+        "regenerateMode": row.regenerate_mode,
+        "degradeReason": row.degrade_reason,
         "approvedAt": row.approved_at,
     }

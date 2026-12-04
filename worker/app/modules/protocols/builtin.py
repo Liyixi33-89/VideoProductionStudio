@@ -53,6 +53,7 @@ BUILTIN_PROTOCOLS: list[ProtocolDescriptor] = [
             supportsImageToVideo=True,
             nativeAudio=True,
             supportsVoiceCloning=False,
+            supportsInpainting=True,  # FR-13：局部重绘能力声明
         ),
         pricing=Pricing(costPerSecond=0.1, currency="USD"),
     ),

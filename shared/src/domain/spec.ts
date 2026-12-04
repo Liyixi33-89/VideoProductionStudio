@@ -153,6 +153,9 @@ export const PanelShapeSchema = z.enum(['rect', 'tall', 'wide', 'circle']);
 /** 气泡类型：对话/独白/旁白/拟声（对齐 Pydantic BubbleType） */
 export const BubbleTypeSchema = z.enum(['dialogue', 'monologue', 'narration', 'sfx']);
 
+/** 气泡锚点：画面预留空白的方位（构图留白控制） */
+export const BubbleAnchorSchema = z.enum(['top_left', 'top_right', 'bottom_left', 'bottom_right', 'center']);
+
 export const MangaPanelSchema = z.object({
   id: z.string(),
   order: z.number().int().nonnegative(),
@@ -161,6 +164,9 @@ export const MangaPanelSchema = z.object({
   bubbleText: z.array(z.string()),
   shotSize: ShotSizeSchema.optional(),
   bubbleType: BubbleTypeSchema.optional(),
+  bubblePosition: z.object({ x: z.number(), y: z.number() }).nullable().optional(),
+  bubbleAnchor: BubbleAnchorSchema.optional(),
+  layoutHint: z.record(z.unknown()).nullable().optional(),
   characterIds: z.array(z.string()).default([]),
   imageUrl: z.string().nullable(),
   approvedAt: z.string().nullable(),

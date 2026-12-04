@@ -1,7 +1,7 @@
 # 静态连贯动漫能力核对与差距
 
 > 日期：2026-12-04
-> 状态：**实现状态快照**（P0 三项已修，2026-12-04；剩余 P1/P2 待办）
+> 状态：**实现状态快照**（P0 三项 + P1 三项已修，2026-12-04；剩余 P2 待办）
 > 关联：`prd.md` FR-10A / FR-12 / FR-13、`architecture.md` ADR-7 / ADR-9、`research/generation-technical-notes.md`
 > 真源说明：功能定义以 `prd.md` 为准，架构以 `architecture.md` 为准；**本文只记录"文档承诺 vs 代码实现"的核对结果**，不修改需求范围。
 > 核对方法：逐项读 worker/client/server 源码取证，标注文件与行号；"✅"表示代码可运行路径已具备，"⚠️"表示有骨架但未接入，"❌"表示代码零实现。
@@ -108,9 +108,9 @@
 | **P0 修漂移** | D1 角色锚点注入 | ✅ 已修 | `manga/service.py` 注入 appearance/costume + `referenceImageUrl` → `refImages`；重绘复用锚点 |
 | **P0 修漂移** | D2 画风前缀接入 | ✅ 已修 | `prompt_prefix_for()` 接入 manga/keyframe 生成；自由文本兼容 |
 | **P0 补契约** | D3 景别 + 气泡类型 | ✅ 已修 | `MangaPanel` 加 `shotSize`、`bubbleType`、`characterIds`；Pydantic 与 Zod 双端同步 |
-| P1 | Inpainting 接入动漫产线 | ❌ | `regenerate_panel` 支持 mask，复用 `InpaintPort` |
-| P1 | 构图留白字段 | ❌ | `MangaPanel` 增加留白/气泡锚点约束，注入提示词 |
-| P1 | 页漫智能分格 | ❌ | 基于 panels 自动生成错落布局 |
+| P1 | Inpainting 接入动漫产线 | ✅ 已修 | `regenerate_panel(mask_image_url=...)` 走 `InpaintPort`；不支持时降级整图并记 `degradeReason`；`POST /panels/{id}/regenerate` 接受 mask body |
+| P1 | 构图留白字段 | ✅ 已修 | `MangaPanel` 加 `bubblePosition`/`bubbleAnchor`/`layoutHint`，双端同步；提示词注入留白要求；排版层消费气泡坐标 |
+| P1 | 页漫智能分格 | ✅ 已修 | `auto_layout()` 按 shape/order 生成错落布局（页漫双列 / 条漫单列），写入 `MangaPage.layoutSpec`，显式 layoutSpec 优先 |
 | P2 | 集中线 / 速度线 / 拟声字贴纸 | ❌ | 排版层视觉特效 |
 | P2 | ControlNet 草图 / 骨架控制 | ❌ | 多角度连续镜头控制 |
 
@@ -130,4 +130,4 @@
 
 - `gap-analysis.md` 已于 2026-12-04 归档、不再更新；本文是其后新增的**实现状态核对**，不替代它。
 - `architecture.md` 仍是架构唯一真源；本文只暴露"代码未兑现文档"的具体位置。
-- P0 三项已于 2026-12-04 修复（45 项 pytest + 全仓 typecheck 通过），提交见 git log；剩余 P1/P2 缺口保留在 §4 总表。
+- P0 三项与 P1 三项均已于 2026-12-04 修复（48 项 pytest + 全仓 typecheck 通过），提交见 git log；剩余 P2 缺口（视觉特效贴纸、ControlNet）保留在 §4 总表。

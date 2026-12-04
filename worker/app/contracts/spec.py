@@ -126,6 +126,16 @@ class BubbleType(str, Enum):
     sfx = "sfx"
 
 
+class BubbleAnchor(str, Enum):
+    """气泡锚点：画面预留空白的方位（构图留白控制）。"""
+
+    top_left = "top_left"
+    top_right = "top_right"
+    bottom_left = "bottom_left"
+    bottom_right = "bottom_right"
+    center = "center"
+
+
 class MangaPanel(StrictModel):
     id: str
     order: int = Field(ge=0)
@@ -134,6 +144,9 @@ class MangaPanel(StrictModel):
     bubble_text: list[str] = Field(alias="bubbleText")
     shot_size: ShotSize | None = Field(default=None, alias="shotSize")
     bubble_type: BubbleType | None = Field(default=None, alias="bubbleType")
+    bubble_position: dict[str, float] | None = Field(default=None, alias="bubblePosition")
+    bubble_anchor: BubbleAnchor | None = Field(default=None, alias="bubbleAnchor")
+    layout_hint: dict[str, Any] | None = Field(default=None, alias="layoutHint")
     character_ids: list[str] = Field(default_factory=list, alias="characterIds")
     image_url: str | None = Field(default=None, alias="imageUrl")
     approved_at: str | None = Field(default=None, alias="approvedAt")
@@ -249,6 +262,7 @@ __all__ = [
     "SeriesStatus",
     "Shot",
     "ShotList",
+    "BubbleAnchor",
     "BubbleType",
     "ShotSize",
     "StoryBible",

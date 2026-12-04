@@ -15,6 +15,7 @@ from .contracts.protocols import (
     ImageGenerationRequest,
     InpaintRequest,
     LayoutRequest,
+    MaskMode,
     ProtocolDescriptor,
     TTSRequest,
     VideoGenerationRequest,
@@ -290,11 +291,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return JSONResponse(status_code=200, content=view)
 
     @app.post("/panels/{panel_id}/regenerate", status_code=200)
-    async def regenerate_panel_endpoint(panel_id: str) -> Response:
-        """重绘被驳回的画格（FR-10A.3 闭环）。"""
+    async def regenerate_panel_endpoint(panel_id: str, request: Request) -> Response:
+        """重绘被驳回的画格（FR-10A.3 / FR-13）。
+
+        body 可选：{ maskImageUrl?, maskMode?, protocolId? }；有 mask 走局部重绘。
+        """
         try:
-            view = await regenerate_panel(panel_id)
-        except MangaError as exc:
+            try:
+                payload = await request.json()
+                if not isinstance(payload, dict):
+                    payload = {}
+            except Exception:  # noqa: BLE001 - 空 body 视为整图重绘
+                payload = {}
+            mask_url = payload.get("maskImageUrl")
+            mode = MaskMode(payload.get("maskMode", "replace"))
+            view = await regenerate_panel(
+                panel_id,
+                mask_image_url=mask_url,
+                mask_mode=mode,
+                protocol_id=payload.get("protocolId"),
+            )
+        except (MangaError, ValueError) as exc:
             return JSONResponse(status_code=409, content={"error": "MANGA_ERROR", "details": str(exc)})
         return JSONResponse(status_code=200, content=view)
 
