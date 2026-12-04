@@ -639,3 +639,99 @@ async def test_generate_spec_draft_rejects_missing_shotlist(monkeypatch):
     monkeypatch.setattr(spec_service, "chat_json", fake_chat_json)
     with pytest.raises(SpecValidationError):
         await generate_spec_draft(LLMConfig("http://x", "k", "m"), "drama", "idea", [])
+
+
+# ---------- M2 关键帧生成 + 逐镜确认 ----------
+
+
+@pytest.mark.asyncio
+async def test_keyframe_generate_and_approve(tmp_path):
+    """关键帧生成（逐镜）+ 逐镜强制确认（通过）。"""
+    from app.db import init_engine, init_schema, dispose_engine
+    from app.config import Settings
+    from app.modules.spec.service import approve_spec, commit_spec
+    from app.modules.keyframe.service import (
+        approve_keyframe,
+        generate_keyframes,
+    )
+
+    settings = Settings(database_url=f"sqlite+aiosqlite:///{tmp_path / 'kf.db'}")
+    init_engine(settings)
+    await init_schema()
+
+    from app.models import VideoProject
+    async with get_session() as session:
+        session.add(VideoProject(id="p1", source_text="", status="DRAFTING", created_at="t", updated_at="t"))
+        await session.commit()
+
+    # 带角色的 ShotList（触发 StoryBible 注入）
+    bible = {
+        "id": "b1", "projectId": "p1", "version": 1,
+        "logline": "都市逆袭", "genre": "drama", "style": "anime-clean",
+        "characters": [{"id": "c1", "name": "主角", "description": "男主", "appearance": "黑发", "costume": "黑风衣"}],
+        "locations": [], "constraints": [],
+    }
+    shot_list = {
+        "id": "sl1", "projectId": "p1", "bibleVersionId": "b1", "version": 1,
+        "shots": [{
+            "id": "s1", "order": 0, "durationSec": 4.0,
+            "characterIds": ["c1"], "visualPrompt": "特写", "motionPrompt": "推近",
+            "shotSize": "close_up", "cameraMovement": "push_in",
+        }],
+    }
+    spec = await commit_spec("p1", "drama", bible, shot_list=shot_list)
+    await approve_spec(spec.id)
+
+    kfs = await generate_keyframes(spec.id)
+    assert len(kfs) == 1
+    assert kfs[0]["shotId"] == "s1"
+    assert "黑发" in kfs[0]["prompt"]  # StoryBible 角色锚点注入
+    assert kfs[0]["url"] is not None
+
+    approved = await approve_keyframe(kfs[0]["id"])
+    assert approved["approvedAt"] is not None
+
+
+@pytest.mark.asyncio
+async def test_keyframe_reject_and_regenerate(tmp_path):
+    """逐镜强制确认：驳回 → 重绘新版 → 旧版 superseded。"""
+    from app.db import init_engine, init_schema, dispose_engine
+    from app.config import Settings
+    from app.modules.spec.service import approve_spec, commit_spec
+    from app.modules.keyframe.service import (
+        generate_keyframes,
+        reject_keyframe,
+        regenerate_keyframe,
+    )
+
+    settings = Settings(database_url=f"sqlite+aiosqlite:///{tmp_path / 'kf2.db'}")
+    init_engine(settings)
+    await init_schema()
+
+    from app.models import VideoProject
+    async with get_session() as session:
+        session.add(VideoProject(id="p1", source_text="", status="DRAFTING", created_at="t", updated_at="t"))
+        await session.commit()
+
+    bible = {"id": "b1", "projectId": "p1", "version": 1, "logline": "x", "genre": "drama",
+             "style": "s", "characters": [], "locations": [], "constraints": []}
+    shot_list = {"id": "sl1", "projectId": "p1", "bibleVersionId": "b1", "version": 1,
+                 "shots": [{"id": "s1", "order": 0, "durationSec": 4.0, "characterIds": [],
+                            "visualPrompt": "全景", "motionPrompt": "", "shotSize": "long"}]}
+    spec = await commit_spec("p1", "drama", bible, shot_list=shot_list)
+    await approve_spec(spec.id)
+
+    kfs = await generate_keyframes(spec.id)
+    v1_id = kfs[0]["id"]
+
+    rejected = await reject_keyframe(v1_id, "构图不对")
+    assert rejected["approvedAt"] is None
+
+    v2 = await regenerate_keyframe(v1_id)
+    assert v2["version"] == 2
+    assert v2["supersededById"] is None
+
+    # 旧版已 superseded
+    from app.modules.keyframe.service import get_keyframe
+    old_view = await get_keyframe(v1_id)
+    assert old_view["supersededById"] == v2["id"]

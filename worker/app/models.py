@@ -151,6 +151,22 @@ class Keyframe(Base):
     created_at: Mapped[str] = mapped_column(String)
 
 
+class KeyframeApproval(Base):
+    """逐镜强制审批记录（ADR-3）：每个关键帧版本必须单独批准。"""
+
+    __tablename__ = "keyframe_approvals"
+    __table_args__ = (
+        UniqueConstraint("keyframe_id", name="uq_approval_keyframe"),
+    )
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    keyframe_id: Mapped[str] = mapped_column(String)
+    shot_id: Mapped[str] = mapped_column(String)
+    decision: Mapped[str] = mapped_column(String)  # approved | rejected
+    reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    decided_at: Mapped[str] = mapped_column(String)
+
+
 class VideoClip(Base):
     __tablename__ = "video_clips"
 

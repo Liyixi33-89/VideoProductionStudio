@@ -42,6 +42,13 @@ from .modules.spec.service import (
 )
 from .modules.spec.llm import LLMConfig, LLMError, LLMOutputError
 from .modules.style.presets import list_builtin_styles
+from .modules.keyframe.service import (
+    KeyframeError,
+    approve_keyframe,
+    generate_keyframes,
+    reject_keyframe,
+    regenerate_keyframe,
+)
 
 
 @asynccontextmanager
@@ -159,6 +166,45 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             view = await reject_spec(spec_id, payload.get("reason", ""))
         except SpecStateError as exc:
             return JSONResponse(status_code=409, content={"error": "INVALID_STATE", "details": str(exc)})
+        return JSONResponse(status_code=200, content=view)
+
+    # ---------- M2 关键帧 ----------
+
+    @app.post("/specs/{spec_id}/keyframes", status_code=201)
+    async def generate_keyframes_endpoint(spec_id: str) -> Response:
+        """为已 APPROVED 规格的每个镜头生成关键帧（FR-4.1）。"""
+        try:
+            views = await generate_keyframes(spec_id)
+        except KeyframeError as exc:
+            return JSONResponse(status_code=409, content={"error": "KEYFRAME_ERROR", "details": str(exc)})
+        return JSONResponse(status_code=201, content={"items": views})
+
+    @app.post("/keyframes/{keyframe_id}/regenerate", status_code=200)
+    async def regenerate_keyframe_endpoint(keyframe_id: str) -> Response:
+        """单镜重绘（最多 3 版，FR-4.2）。"""
+        try:
+            view = await regenerate_keyframe(keyframe_id)
+        except KeyframeError as exc:
+            return JSONResponse(status_code=409, content={"error": "KEYFRAME_ERROR", "details": str(exc)})
+        return JSONResponse(status_code=200, content=view)
+
+    @app.post("/keyframes/{keyframe_id}/approve", status_code=200)
+    async def approve_keyframe_endpoint(keyframe_id: str) -> Response:
+        """逐镜强制确认：通过（ADR-3）。"""
+        try:
+            view = await approve_keyframe(keyframe_id)
+        except KeyframeError as exc:
+            return JSONResponse(status_code=409, content={"error": "KEYFRAME_ERROR", "details": str(exc)})
+        return JSONResponse(status_code=200, content=view)
+
+    @app.post("/keyframes/{keyframe_id}/reject", status_code=200)
+    async def reject_keyframe_endpoint(keyframe_id: str, request: Request) -> Response:
+        """逐镜强制确认：驳回（需 reason，ADR-3）。"""
+        try:
+            payload = await request.json()
+            view = await reject_keyframe(keyframe_id, payload.get("reason", ""))
+        except KeyframeError as exc:
+            return JSONResponse(status_code=409, content={"error": "KEYFRAME_ERROR", "details": str(exc)})
         return JSONResponse(status_code=200, content=view)
 
     @app.post("/protocols", status_code=201)
