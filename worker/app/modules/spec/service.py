@@ -17,6 +17,7 @@ from sqlalchemy import select
 from ...contracts.spec import PanelScript, ShotList, StoryBible
 from ...db import get_session
 from ...models import SpecVersion, VideoProject
+from .llm import LLMConfig, chat_json
 
 
 class SpecValidationError(ValueError):
@@ -203,3 +204,79 @@ async def reject_spec(spec_id: str, reason: str) -> dict:
         row.reject_reason = reason.strip()
         await session.commit()
         return _spec_to_view(row)
+
+
+# ---------- M1 对话收敛：LLM → 结构化草稿 ----------
+
+
+def _build_spec_prompt(kind: str, idea: str, history: list[dict]) -> str:
+    """构造对话收敛的 user 提示词（强约束结构化输出）。"""
+    history_text = ""
+    if history:
+        lines = [f"{m.get('role', 'user')}: {m.get('content', '')}" for m in history]
+        history_text = "\n".join(lines)
+
+    kind_hint = (
+        "短剧（drama）→ 输出 storyBible + shotList（分镜表，每镜含 shotSize/cameraMovement/hook/emotion）"
+        if kind == "drama"
+        else "动漫（manga）→ 输出 storyBible + panelScript（分格脚本）"
+    )
+
+    return (
+        f"请根据以下创意与对话历史，收敛为结构化规格草稿（只输出 JSON，不要任何解释）。\n"
+        f"产线类型：{kind_hint}\n"
+        f"创意/剧本：{idea}\n"
+        f"对话历史：\n{history_text or '（无）'}\n"
+    )
+
+
+SYSTEM_PROMPT = (
+    "你是短剧/漫剧的编剧与分镜师。输出严格 JSON，字段遵循契约：\n"
+    "- storyBible: { logline, genre, style, characters[], locations[], constraints[] }\n"
+    "  character: { id, name, description, appearance, costume, referenceImageUrl?, voiceId? }\n"
+    "  location: { id, name, description, normalizedName, referenceImageUrl? }\n"
+    "- drama 追加 shotList: { shots[] }，shot: { id, order, durationSec, locationId?, characterIds[], "
+    "visualPrompt, motionPrompt, dialogue?, shotSize?, cameraMovement?, hook?, emotion? }\n"
+    "- manga 追加 panelScript: { readingDirection, pageSize, pages[] }，page: { id, index, panels[], layoutSpec }，"
+    "panel: { id, order, shape, visualPrompt, bubbleText[] }\n"
+    "shotSize 枚举: extreme_close_up|close_up|medium|medium_long|long|extreme_long|full\n"
+    "cameraMovement 枚举: static|push_in|pull_out|pan|tilt|track|follow|handheld|zoom\n"
+    "hook 枚举: hook|reversal|cliffhanger|none\n"
+    "不要输出 markdown 代码块，直接输出纯 JSON。"
+)
+
+
+async def generate_spec_draft(
+    config: LLMConfig,
+    kind: str,
+    idea: str,
+    history: list[dict] | None = None,
+) -> dict:
+    """调用 LLM 生成结构化草稿，并做契约校验后返回。
+
+    返回通过校验的草稿 dict（storyBible + 对应分镜）。校验失败抛 SpecValidationError，
+    LLM 输出无法解析抛 LLMOutputError，网络/认证失败抛 LLMError。
+    """
+    user_prompt = _build_spec_prompt(kind, idea, history or [])
+    raw = await chat_json(config, SYSTEM_PROMPT, user_prompt)
+
+    # 契约校验草稿结构
+    story_bible = raw.get("storyBible")
+    if not isinstance(story_bible, dict):
+        raise SpecValidationError("LLM 草稿缺 storyBible")
+
+    draft: dict = {"storyBible": story_bible}
+    if kind == "drama":
+        shot_list = raw.get("shotList")
+        if not isinstance(shot_list, dict):
+            raise SpecValidationError("drama 草稿缺 shotList")
+        draft["shotList"] = shot_list
+    elif kind == "manga":
+        panel_script = raw.get("panelScript")
+        if not isinstance(panel_script, dict):
+            raise SpecValidationError("manga 草稿缺 panelScript")
+        draft["panelScript"] = panel_script
+    else:
+        raise SpecValidationError(f"unknown kind '{kind}'")
+
+    return draft

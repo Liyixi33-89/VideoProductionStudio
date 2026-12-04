@@ -35,10 +35,12 @@ from .modules.spec.service import (
     SpecValidationError,
     approve_spec,
     commit_spec,
+    generate_spec_draft,
     get_spec,
     list_specs,
     reject_spec,
 )
+from .modules.spec.llm import LLMConfig, LLMError, LLMOutputError
 from .modules.style.presets import list_builtin_styles
 
 
@@ -67,6 +69,36 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/styles")
     async def list_styles() -> dict[str, object]:
         return {"items": [s.model_dump(mode="json", by_alias=True) for s in list_builtin_styles()]}
+
+    @app.post("/projects/{project_id}/generate-spec", status_code=200)
+    async def generate_spec_endpoint(project_id: str, request: Request) -> Response:
+        """M1 对话收敛：调用 LLM 生成结构化草稿（不落库，返回给前端预览）。"""
+        try:
+            payload = await request.json()
+            kind = payload.get("kind")
+            idea = payload.get("idea", "")
+            history = payload.get("history", [])
+
+            config = LLMConfig(
+                base_url=settings.llm_base_url,
+                api_key=settings.llm_api_key,
+                model=settings.llm_model,
+            )
+            if not config.base_url or not config.api_key or not config.model:
+                return JSONResponse(
+                    status_code=503,
+                    content={"error": "LLM_NOT_CONFIGURED", "details": "缺少 LLM 环境变量"},
+                )
+
+            draft = await generate_spec_draft(config, kind, idea, history)
+        except SpecValidationError as exc:
+            return JSONResponse(status_code=422, content={"error": "INVALID_DRAFT", "details": str(exc)})
+        except LLMOutputError as exc:
+            return JSONResponse(status_code=502, content={"error": "LLM_OUTPUT_ERROR", "details": str(exc)})
+        except LLMError as exc:
+            return JSONResponse(status_code=502, content={"error": "LLM_ERROR", "details": str(exc)})
+
+        return JSONResponse(status_code=200, content=draft)
 
     @app.post("/projects/{project_id}/specs", status_code=201)
     async def commit_spec_endpoint(project_id: str, request: Request) -> Response:

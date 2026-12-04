@@ -562,3 +562,80 @@ async def test_spec_approve_reject_state_flow(tmp_path):
         await reject_spec(spec3.id, "")
 
     await dispose_engine()
+
+
+# ---------- M1 对话收敛（LLM → 结构化草稿） ----------
+
+
+def test_llm_extract_json_variants():
+    """JSON 提取：纯 JSON / 代码块 / 前后缀夹 JSON 三态。"""
+    from app.modules.spec.llm import _extract_json
+
+    assert _extract_json('{"a": 1}') == {"a": 1}
+    assert _extract_json('```json\n{"a": 1}\n```') == {"a": 1}
+    assert _extract_json('前缀 {"a": 1} 后缀') == {"a": 1}
+
+
+def test_llm_extract_json_rejects_non_object():
+    """非对象 JSON（数组）被拒。"""
+    from app.modules.spec.llm import LLMOutputError, _extract_json
+
+    with pytest.raises(LLMOutputError):
+        _extract_json("[1, 2, 3]")
+
+
+def test_llm_extract_json_tolerates_trailing_commas():
+    """尾随逗号容错：LLM 常输出 {...,} / [...,]。"""
+    from app.modules.spec.llm import _extract_json
+
+    assert _extract_json('{"a": 1, "b": [1, 2, 3,],}') == {"a": 1, "b": [1, 2, 3]}
+
+
+@pytest.mark.asyncio
+async def test_generate_spec_draft_drama(monkeypatch):
+    """对话收敛：drama 草稿生成（mock LLM）。"""
+    from app.modules.spec import service as spec_service
+    from app.modules.spec.service import generate_spec_draft
+    from app.modules.spec.llm import LLMConfig
+
+    async def fake_chat_json(config, system, user, max_tokens=4096):
+        return {
+            "storyBible": {
+                "logline": "都市逆袭",
+                "genre": "drama",
+                "style": "anime-clean",
+                "characters": [],
+                "locations": [],
+                "constraints": [],
+            },
+            "shotList": {
+                "shots": [{
+                    "id": "s1", "order": 0, "durationSec": 4.0,
+                    "characterIds": [], "visualPrompt": "特写", "motionPrompt": "推近",
+                    "shotSize": "close_up", "cameraMovement": "push_in", "hook": "hook",
+                }],
+            },
+        }
+
+    monkeypatch.setattr(spec_service, "chat_json", fake_chat_json)
+    draft = await generate_spec_draft(
+        LLMConfig("http://x", "k", "m"), "drama", "idea", []
+    )
+    assert draft["storyBible"]["style"] == "anime-clean"
+    assert draft["shotList"]["shots"][0]["shotSize"] == "close_up"
+
+
+@pytest.mark.asyncio
+async def test_generate_spec_draft_rejects_missing_shotlist(monkeypatch):
+    """对话收敛：drama 缺 shotList 抛 SpecValidationError。"""
+    from app.modules.spec import service as spec_service
+    from app.modules.spec.service import SpecValidationError, generate_spec_draft
+    from app.modules.spec.llm import LLMConfig
+
+    async def fake_chat_json(config, system, user, max_tokens=4096):
+        return {"storyBible": {"logline": "x", "genre": "drama", "style": "s",
+                                "characters": [], "locations": [], "constraints": []}}
+
+    monkeypatch.setattr(spec_service, "chat_json", fake_chat_json)
+    with pytest.raises(SpecValidationError):
+        await generate_spec_draft(LLMConfig("http://x", "k", "m"), "drama", "idea", [])

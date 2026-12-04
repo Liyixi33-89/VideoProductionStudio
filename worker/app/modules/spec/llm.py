@@ -1,0 +1,119 @@
+"""LLM 客户端（Anthropic 兼容协议）：M1 对话收敛的结构化输出。
+
+设计：轻量 httpx 封装，走 Anthropic Messages API（/v1/messages，POST）。
+本模块只负责「发请求 + 从响应提取 JSON」，不落库、不做业务校验（校验在 service 层）。
+
+LLM 输出协议：要求模型返回严格 JSON（spec 草稿），不做自由文本；
+提取失败（无 JSON / 解析失败）抛 LLMOutputError，交由上层重试或提示。
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+
+import httpx
+
+
+class LLMError(RuntimeError):
+    """LLM 调用失败（网络/认证/状态码非 2xx）。"""
+
+
+class LLMOutputError(ValueError):
+    """LLM 返回无法解析为 JSON（输出协议违约）。"""
+
+
+@dataclass(frozen=True)
+class LLMConfig:
+    base_url: str
+    api_key: str
+    model: str
+
+
+_JSON_FENCE_RE = re.compile(r"```(?:json)?\s*([\s\S]*?)```", re.IGNORECASE)
+# 尾随逗号：LLM 常输出 {...,} / [...,]，标准 json.loads 会失败
+_TRAILING_COMMA_RE = re.compile(r",(\s*[}\]])")
+
+
+def _strip_trailing_commas(text: str) -> str:
+    """去除 JSON 中的尾随逗号（不改字符串内逗号，仅对象/数组收尾前的逗号）。"""
+    return _TRAILING_COMMA_RE.sub(r"\1", text)
+
+
+def _extract_json(text: str) -> dict:
+    """从 LLM 文本输出中提取 JSON 对象。
+
+    兼容三种形态：纯 JSON、```json ... ``` 代码块、夹在前后缀中的 JSON。
+    并对 LLM 常见的尾随逗号做容错。
+    """
+    if not text or not text.strip():
+        raise LLMOutputError("LLM 返回空文本")
+
+    # 优先取代码块
+    fenced = _JSON_FENCE_RE.search(text)
+    candidate = fenced.group(1) if fenced else text
+
+    def _parse(s: str):
+        try:
+            return json.loads(s)
+        except json.JSONDecodeError:
+            return json.loads(_strip_trailing_commas(s))
+
+    # 直接尝试解析
+    try:
+        parsed = _parse(candidate)
+    except json.JSONDecodeError:
+        # 夹在前后缀中：截取第一个 { 到最后一个 }
+        start = candidate.find("{")
+        end = candidate.rfind("}")
+        if start == -1 or end == -1 or end <= start:
+            raise LLMOutputError("LLM 输出无 JSON 对象")
+        try:
+            parsed = _parse(candidate[start : end + 1])
+        except json.JSONDecodeError as exc:
+            raise LLMOutputError(f"JSON 解析失败: {exc}") from exc
+
+    if not isinstance(parsed, dict):
+        raise LLMOutputError("LLM 输出 JSON 不是对象")
+    return parsed
+
+
+async def chat_json(config: LLMConfig, system: str, user: str, max_tokens: int = 4096) -> dict:
+    """调用 LLM 并返回结构化 JSON（dict）。
+
+    - 认证：x-api-key + anthropic-version 头（Anthropic 兼容）。
+    - 只取首个 text 内容块；thinking 块跳过。
+    - 状态码非 2xx 抛 LLMError；输出非 JSON 抛 LLMOutputError。
+    """
+    url = config.base_url.rstrip("/") + "/v1/messages"
+    headers = {
+        "x-api-key": config.api_key,
+        "anthropic-version": "2023-06-01",
+        "content-type": "application/json",
+    }
+    body = {
+        "model": config.model,
+        "max_tokens": max_tokens,
+        "system": system,
+        "messages": [{"role": "user", "content": user}],
+    }
+
+    try:
+        async with httpx.AsyncClient(timeout=120.0) as client:
+            resp = await client.post(url, headers=headers, json=body)
+    except httpx.HTTPError as exc:
+        raise LLMError(f"LLM 请求失败: {exc}") from exc
+
+    if resp.status_code >= 400:
+        raise LLMError(f"LLM 返回 {resp.status_code}: {resp.text[:200]}")
+
+    data = resp.json()
+    text_parts = [
+        block.get("text", "")
+        for block in data.get("content", [])
+        if block.get("type") == "text"
+    ]
+    if not text_parts:
+        raise LLMOutputError("LLM 响应无 text 内容块")
+    return _extract_json("".join(text_parts))

@@ -13,6 +13,10 @@ class Settings:
     # 默认 SQLite（桌面版）；服务端可切 postgresql+asyncpg
     database_url: str = "sqlite+aiosqlite:///./data/dev.db"
     cors_origins: str = "*"
+    # LLM 接入（Anthropic 兼容协议，M1 对话收敛）
+    llm_base_url: str = ""
+    llm_api_key: str = ""
+    llm_model: str = ""
 
 
 def load_settings() -> Settings:
@@ -21,4 +25,7 @@ def load_settings() -> Settings:
         port=int(os.getenv("WORKER_PORT", "4101")),
         database_url=os.getenv("WORKER_DATABASE_URL", "sqlite+aiosqlite:///./data/dev.db"),
         cors_origins=os.getenv("WORKER_CORS_ORIGINS", "*"),
+        llm_base_url=os.getenv("ANTHROPIC_BASE_URL", ""),
+        llm_api_key=os.getenv("ANTHROPIC_API_KEY", ""),
+        llm_model=os.getenv("ANTHROPIC_MODEL", ""),
     )
