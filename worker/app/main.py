@@ -31,10 +31,13 @@ from .modules.protocols.mock import (
 from .modules.protocols.registry import protocol_registry
 from .modules.spec.service import (
     SpecCommitError,
+    SpecStateError,
     SpecValidationError,
+    approve_spec,
     commit_spec,
     get_spec,
     list_specs,
+    reject_spec,
 )
 from .modules.style.presets import list_builtin_styles
 
@@ -105,6 +108,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         view = await get_spec(spec_id)
         if view is None:
             return JSONResponse(status_code=404, content={"error": "SPEC_NOT_FOUND"})
+        return JSONResponse(status_code=200, content=view)
+
+    @app.post("/specs/{spec_id}/approve", status_code=200)
+    async def approve_spec_endpoint(spec_id: str) -> Response:
+        """审批通过：DRAFT → APPROVED。"""
+        try:
+            view = await approve_spec(spec_id)
+        except SpecStateError as exc:
+            return JSONResponse(status_code=409, content={"error": "INVALID_STATE", "details": str(exc)})
+        return JSONResponse(status_code=200, content=view)
+
+    @app.post("/specs/{spec_id}/reject", status_code=200)
+    async def reject_spec_endpoint(spec_id: str, request: Request) -> Response:
+        """审批驳回：DRAFT → SUPERSEDED（需 reason）。"""
+        try:
+            payload = await request.json()
+            view = await reject_spec(spec_id, payload.get("reason", ""))
+        except SpecStateError as exc:
+            return JSONResponse(status_code=409, content={"error": "INVALID_STATE", "details": str(exc)})
         return JSONResponse(status_code=200, content=view)
 
     @app.post("/protocols", status_code=201)

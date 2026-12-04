@@ -130,6 +130,7 @@ class SpecVersion(Base):
     status: Mapped[str] = mapped_column(String, default="DRAFT")
     approved_at: Mapped[str | None] = mapped_column(String, nullable=True)
     superseded_by_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    reject_reason: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[str] = mapped_column(String)
 
 

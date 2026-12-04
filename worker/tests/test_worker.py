@@ -508,3 +508,57 @@ async def test_list_and_get_spec(tmp_path):
     assert await get_spec("nonexistent") is None
 
     await dispose_engine()
+
+
+@pytest.mark.asyncio
+async def test_spec_approve_reject_state_flow(tmp_path):
+    """规格审批状态机：DRAFT → APPROVED / SUPERSEDED，幂等 + 非法流转拒绝。"""
+    from app.db import init_engine, init_schema, dispose_engine
+    from app.config import Settings
+    from app.modules.spec.service import (
+        SpecStateError,
+        approve_spec,
+        commit_spec,
+        reject_spec,
+    )
+
+    settings = Settings(database_url=f"sqlite+aiosqlite:///{tmp_path / 'spec4.db'}")
+    init_engine(settings)
+    await init_schema()
+
+    from app.models import VideoProject
+    async with get_session() as session:
+        session.add(VideoProject(id="p1", source_text="", status="DRAFTING", created_at="t", updated_at="t"))
+        await session.commit()
+
+    spec = await commit_spec("p1", "drama", _bible_payload(), shot_list=_shot_list_payload())
+
+    # 通过
+    approved = await approve_spec(spec.id)
+    assert approved["status"] == "APPROVED"
+    assert approved["approvedAt"] is not None
+
+    # 幂等：再次通过不改时间
+    again = await approve_spec(spec.id)
+    assert again["approvedAt"] == approved["approvedAt"]
+
+    # 已 APPROVED 后不能再 reject
+    with pytest.raises(SpecStateError):
+        await reject_spec(spec.id, "reason")
+
+    # 新建一个快照走 reject 路径
+    spec2 = await commit_spec("p1", "drama", _bible_payload(), shot_list=_shot_list_payload())
+    rejected = await reject_spec(spec2.id, "角色设定不符")
+    assert rejected["status"] == "SUPERSEDED"
+    assert rejected["rejectReason"] == "角色设定不符"
+
+    # 已 SUPERSEDED 后不能再 approve
+    with pytest.raises(SpecStateError):
+        await approve_spec(spec2.id)
+
+    # 空 reason 被拒
+    spec3 = await commit_spec("p1", "drama", _bible_payload(), shot_list=_shot_list_payload())
+    with pytest.raises(SpecStateError):
+        await reject_spec(spec3.id, "")
+
+    await dispose_engine()

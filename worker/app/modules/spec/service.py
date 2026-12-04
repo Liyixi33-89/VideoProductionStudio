@@ -131,6 +131,7 @@ def _spec_to_view(row: SpecVersion) -> dict:
         "status": row.status,
         "approvedAt": row.approved_at,
         "supersededById": row.superseded_by_id,
+        "rejectReason": row.reject_reason,
         "createdAt": row.created_at,
     }
 
@@ -153,3 +154,52 @@ async def get_spec(spec_id: str) -> dict | None:
     async with get_session() as session:
         row = await session.get(SpecVersion, spec_id)
         return _spec_to_view(row) if row is not None else None
+
+
+class SpecStateError(ValueError):
+    """规格状态流转非法：如对非 DRAFT 快照重复审批。"""
+
+
+_VALID_APPROVE_FROM = {"DRAFT"}
+_VALID_REJECT_FROM = {"DRAFT"}
+
+
+async def approve_spec(spec_id: str) -> dict:
+    """审批通过：DRAFT → APPROVED（记录 approvedAt）。
+
+    幂等：已是 APPROVED 则直接返回当前视图，不重复写时间。
+    非法流转（非 DRAFT）抛 SpecStateError。
+    """
+    now = datetime.now(timezone.utc).isoformat()
+    async with get_session() as session:
+        row = await session.get(SpecVersion, spec_id)
+        if row is None:
+            raise SpecStateError(f"spec '{spec_id}' not found")
+        if row.status == "APPROVED":
+            return _spec_to_view(row)  # 幂等
+        if row.status not in _VALID_APPROVE_FROM:
+            raise SpecStateError(f"cannot approve from status '{row.status}'")
+        row.status = "APPROVED"
+        row.approved_at = now
+        await session.commit()
+        return _spec_to_view(row)
+
+
+async def reject_spec(spec_id: str, reason: str) -> dict:
+    """审批驳回：DRAFT → SUPERSEDED（记录 rejectReason）。
+
+    驳回后该快照被标 SUPERSEDED，后续重生成新版本（新 version 递增）。
+    reason 必填非空；非法流转（非 DRAFT）抛 SpecStateError。
+    """
+    if not reason or not reason.strip():
+        raise SpecStateError("reject reason must not be empty")
+    async with get_session() as session:
+        row = await session.get(SpecVersion, spec_id)
+        if row is None:
+            raise SpecStateError(f"spec '{spec_id}' not found")
+        if row.status not in _VALID_REJECT_FROM:
+            raise SpecStateError(f"cannot reject from status '{row.status}'")
+        row.status = "SUPERSEDED"
+        row.reject_reason = reason.strip()
+        await session.commit()
+        return _spec_to_view(row)
