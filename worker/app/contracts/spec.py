@@ -143,6 +143,7 @@ class MangaPanel(StrictModel):
     visual_prompt: str = Field(alias="visualPrompt")
     bubble_text: list[str] = Field(alias="bubbleText")
     shot_size: ShotSize | None = Field(default=None, alias="shotSize")
+    hook: HookType | None = Field(default=None)  # 卡点：钩子/反转/悬念（阅读节奏）
     bubble_type: BubbleType | None = Field(default=None, alias="bubbleType")
     bubble_position: dict[str, float] | None = Field(default=None, alias="bubblePosition")
     bubble_anchor: BubbleAnchor | None = Field(default=None, alias="bubbleAnchor")

@@ -31,7 +31,7 @@ from ...models import RenderJob, SpecVersion
 from ..character.service import resolve_reference_images
 from ..protocols.mock import compose_layout, mock_image_port, mock_inpaint_port
 from ..protocols.registry import protocol_registry
-from ..style.presets import prompt_prefix_for
+from ..style.presets import negative_prompt_for, prompt_prefix_for
 
 
 class MangaError(ValueError):
@@ -106,6 +106,7 @@ def auto_layout(panels: list[dict], page_size: str = "a4", reading_direction: st
 
     - 条漫（webtoon / vertical）：单列垂直堆叠，每格默认通栏。
     - 页漫（a4）：交替左右错位排布，tall 占窄栏、wide 占宽栏，形成节奏。
+    - 阅读节奏：hook 为 reversal/cliffhanger 的画格前额外留白（「反转前留白」）。
     - 生成结果写入 `MangaPage.layout_spec`，供排版层消费；显式 layoutSpec 优先。
     """
     if not panels:
@@ -118,6 +119,10 @@ def auto_layout(panels: list[dict], page_size: str = "a4", reading_direction: st
     for index, panel in enumerate(panels):
         shape = panel.get("shape", "rect")
         w, h = _SHAPE_SIZE.get(shape, (1.0, 1.0))
+        hook = panel.get("hook")
+        # 阅读节奏：反转/悬念前加大留白，给读者一个呼吸点
+        if hook in ("reversal", "cliffhanger"):
+            cursor_y += 0.35
         if vertical:
             cell = {
                 "panelId": panel.get("id"),
@@ -143,6 +148,9 @@ def auto_layout(panels: list[dict], page_size: str = "a4", reading_direction: st
             }
             cursor_y += h if index % 2 else 0.0
 
+        # 节奏节点：显式标记卡点（留白已计入 y），供排版层识别「反转前留白」
+        if hook and hook != "none":
+            cell["rhythm"] = hook
         cells.append(cell)
 
     return {
@@ -182,6 +190,8 @@ def _build_panel_prompt(story_bible: dict, panel: dict, control_supported: bool 
     parts.append(panel.get("visualPrompt", ""))
     if panel.get("shotSize"):
         parts.append(f"景别：{panel['shotSize']}")
+    if panel.get("hook"):
+        parts.append(f"卡点：{panel['hook']}")
     if panel.get("bubbleType"):
         parts.append(f"气泡：{panel['bubbleType']}")
 
@@ -230,6 +240,9 @@ async def generate_panels(spec_id: str, protocol_id: str | None = None) -> list[
         pages = spec.panel_script_json.get("pages", [])
         results: list[dict] = []
         supports_control = _control_support(protocol_id)
+        # FR-12.3：画风预设负面词随每个画格生成请求下发（自由文本画风为 None）
+        style = story_bible.get("style", "")
+        negative_prompt = negative_prompt_for(style) if style else None
 
         for page in pages:
             page_id = page.get("id")
@@ -272,6 +285,7 @@ async def generate_panels(spec_id: str, protocol_id: str | None = None) -> list[
                     ref_images,
                     idem_key,
                     control=control if supports_control else None,
+                    negative_prompt=negative_prompt,
                 )
                 job = await mock_image_port.submit(req)
                 await mock_image_port.poll(job.job_id)
@@ -287,6 +301,8 @@ async def generate_panels(spec_id: str, protocol_id: str | None = None) -> list[
                     visual_prompt=prompt,  # 存注入风格+角色锚点后的完整提示词（FR-5 一致性）
                     bubble_text=panel.get("bubbleText") or [],
                     shot_size=panel.get("shotSize"),
+                    hook=panel.get("hook"),
+                    negative_prompt=negative_prompt,
                     bubble_type=panel.get("bubbleType"),
                     bubble_position=panel.get("bubblePosition"),
                     layout_hint=panel.get("layoutHint"),
@@ -356,6 +372,7 @@ async def regenerate_panel(
 
         prompt = panel.visual_prompt
         ref_images = list(panel.ref_images or [])
+        negative_prompt = panel.negative_prompt  # 重绘沿用同一画风负面词
         inpaint_degrade: str | None = None
         port = mock_image_port
         mode = "full"
@@ -368,6 +385,7 @@ async def regenerate_panel(
                     sourceImageUrl=panel.image_url or "",
                     maskImageUrl=mask_image_url,
                     prompt=prompt,
+                    negativePrompt=negative_prompt,
                     maskMode=mask_mode,
                     refImages=ref_images,
                     idemKey=f"{panel_id}:inpaint",
@@ -397,6 +415,7 @@ async def regenerate_panel(
                 ref_images,
                 f"{panel_id}:regenerate",
                 control=control if supports_control else None,
+                negative_prompt=negative_prompt,
             )
             job = await mock_image_port.submit(req)
 
@@ -489,10 +508,12 @@ def _image_request(
     ref_images: list[str],
     idem_key: str,
     control: dict | None = None,
+    negative_prompt: str | None = None,
 ) -> ImageGenerationRequest:
-    """构造 ImageGenerationRequest：refImages 携带角色定妆照锚点（FR-10A.2）。"""
+    """构造 ImageGenerationRequest：refImages 锚点 + 画风通用 negativePrompt。"""
     return ImageGenerationRequest(
         prompt=prompt,
+        negativePrompt=negative_prompt,
         refImages=ref_images,
         aspectRatio="9:16",
         control=control,
@@ -509,6 +530,8 @@ def _panel_to_view(row: MangaPanelRow) -> dict:
         "visualPrompt": row.visual_prompt,
         "bubbleText": row.bubble_text,
         "shotSize": row.shot_size,
+        "hook": row.hook,
+        "negativePrompt": row.negative_prompt,
         "bubbleType": row.bubble_type,
         "bubblePosition": row.bubble_position,
         "layoutHint": row.layout_hint,

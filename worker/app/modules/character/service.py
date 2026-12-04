@@ -16,7 +16,7 @@ from ...contracts.protocols import ImageGenerationRequest
 from ...db import get_session
 from ...models import CharacterAsset, SpecVersion
 from ..protocols.mock import mock_image_port
-from ..style.presets import prompt_prefix_for
+from ..style.presets import negative_prompt_for, prompt_prefix_for
 
 
 class CharacterAssetError(ValueError):
@@ -118,6 +118,7 @@ async def generate_reference_asset(
         idem_key = f"{spec_id}:{character_id}:{kind}:v{next_version}"
         req = ImageGenerationRequest(
             prompt=prompt,
+            negativePrompt=negative_prompt_for(effective_style) if effective_style else None,
             refImages=ref_images,
             aspectRatio="16:9",
             idemKey=idem_key,

@@ -8,7 +8,13 @@ from __future__ import annotations
 
 from ...contracts.spec import VisualStyle
 
-__all__ = ["BUILTIN_STYLES", "get_style", "list_builtin_styles", "prompt_prefix_for"]
+__all__ = [
+    "BUILTIN_STYLES",
+    "get_style",
+    "list_builtin_styles",
+    "prompt_prefix_for",
+    "negative_prompt_for",
+]
 
 BUILTIN_STYLES: list[VisualStyle] = [
     VisualStyle(
@@ -97,3 +103,13 @@ def prompt_prefix_for(style: str) -> str | None:
     """
     preset = get_style(style.strip())
     return preset.prompt_prefix if preset is not None else None
+
+
+def negative_prompt_for(style: str) -> str | None:
+    """StoryBible.style 为预设 id 时返回 negativePrompt；自由文本返回 None。
+
+    与 prompt_prefix_for 同一判定口径：只认预设 id，避免把自然语言画风误匹配。
+    自由文本画风保持兼容（不注入预设负面词）。
+    """
+    preset = get_style(style.strip())
+    return preset.negative_prompt if preset is not None else None

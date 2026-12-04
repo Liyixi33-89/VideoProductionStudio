@@ -1738,3 +1738,174 @@ async def test_text_box_kinds_reach_layout(tmp_path):
     ]
 
     await dispose_engine()
+
+
+# ---------- 阅读节奏（hook）与画风 negativePrompt 接入 ----------
+
+
+def test_negative_prompt_for_preset_and_free_text():
+    """FR-12.3：负面词只认预设 id，自由文本画风返回 None 保持兼容。"""
+    from app.modules.style.presets import negative_prompt_for
+
+    assert negative_prompt_for("anime-clean") == "photorealistic, 3d render, grainy, blurry"
+    assert negative_prompt_for("  guofeng-ink  ") == "photorealistic, 3d render, western style"
+    assert negative_prompt_for("赛博朋克风") is None
+
+
+def test_manga_hook_rhythm_contract_prompt_and_layout():
+    """阅读节奏：MangaPanel.hook 契约 + 提示词注入 + 反转前留白节奏节点。"""
+    from app.contracts.spec import MangaPanel
+    from app.modules.manga.service import _build_panel_prompt, auto_layout
+
+    panel = MangaPanel.model_validate({
+        "id": "mp1", "order": 0, "shape": "rect", "visualPrompt": "特写",
+        "bubbleText": [], "shotSize": "close_up", "hook": "reversal",
+    })
+    assert panel.model_dump(by_alias=True)["hook"] == "reversal"
+    with pytest.raises(Exception):
+        MangaPanel.model_validate({
+            "id": "mp1", "order": 0, "shape": "rect", "visualPrompt": "x",
+            "bubbleText": [], "hook": "not_a_hook",
+        })
+
+    prompt = _build_panel_prompt(
+        {"style": "anime-clean", "characters": []},
+        {"visualPrompt": "特写", "shotSize": "close_up", "hook": "reversal"},
+    )
+    assert "景别：close_up" in prompt
+    assert "卡点：reversal" in prompt
+
+    layout = auto_layout([
+        {"id": "a", "order": 0, "shape": "rect"},
+        {"id": "b", "order": 1, "shape": "rect", "hook": "reversal"},
+    ], page_size="a4")
+    cells = layout["cells"]
+    assert cells[1]["rhythm"] == "reversal"  # 显式节奏节点
+    assert cells[1]["y"] > cells[0]["y"] + 0.3  # 反转前额外留白
+
+
+@pytest.mark.asyncio
+async def test_manga_negative_prompt_wired_to_generation_and_redraw(tmp_path, monkeypatch):
+    """FR-12.3：画风负面词进入画格生成 / inpaint / 整图重绘请求并落库回显。"""
+    from app.config import Settings
+    from app.db import dispose_engine, init_engine, init_schema
+    from app.modules.protocols.mock import mock_image_port, mock_inpaint_port
+    from app.modules.spec.service import approve_spec, commit_spec
+    from app.modules.manga.service import generate_panels, regenerate_panel, reject_panel
+
+    settings = Settings(database_url=f"sqlite+aiosqlite:///{tmp_path / 'negmanga.db'}")
+    init_engine(settings)
+    await init_schema()
+
+    from app.models import VideoProject
+    async with get_session() as session:
+        session.add(VideoProject(id="p1", source_text="", status="DRAFTING", created_at="t", updated_at="t"))
+        await session.commit()
+
+    bible = {"id": "b1", "projectId": "p1", "version": 1, "logline": "x", "genre": "manga",
+             "style": "anime-clean", "characters": [], "locations": [], "constraints": []}
+    panel_script = {
+        "id": "ps1", "projectId": "p1", "bibleVersionId": "b1", "version": 1,
+        "readingDirection": "ltr", "pageSize": "a4",
+        "pages": [{"id": "pg1", "projectId": "p1", "index": 0,
+                   "panels": [{"id": "mp1", "order": 0, "shape": "rect",
+                               "visualPrompt": "特写", "bubbleText": [], "hook": "cliffhanger"}],
+                   "layoutSpec": {}}],
+    }
+    spec = await commit_spec("p1", "manga", bible, panel_script=panel_script)
+    await approve_spec(spec.id)
+
+    image_reqs, inpaint_reqs = [], []
+    original_image_submit = mock_image_port.submit
+    original_inpaint_submit = mock_inpaint_port.submit
+
+    async def spy_image(req):
+        image_reqs.append(req)
+        return await original_image_submit(req)
+
+    async def spy_inpaint(req):
+        inpaint_reqs.append(req)
+        return await original_inpaint_submit(req)
+
+    monkeypatch.setattr(mock_image_port, "submit", spy_image)
+    monkeypatch.setattr(mock_inpaint_port, "submit", spy_inpaint)
+
+    expected = "photorealistic, 3d render, grainy, blurry"
+    panels = await generate_panels(spec.id)
+    assert panels[0]["negativePrompt"] == expected
+    assert panels[0]["hook"] == "cliffhanger"  # 节奏卡点落库回显
+    assert image_reqs[0].negative_prompt == expected
+    assert image_reqs[0].model_dump(by_alias=True)["negativePrompt"] == expected
+
+    pid = panels[0]["id"]
+    await reject_panel(pid, "重画")
+    inpaint_result = await regenerate_panel(pid, mask_image_url="mask://eyes", protocol_id="gemini-compatible")
+    assert inpaint_result["regenerateMode"] == "inpaint"
+    assert inpaint_reqs[0].negative_prompt == expected
+    assert inpaint_result["negativePrompt"] == expected
+
+    await reject_panel(pid, "再画")
+    await regenerate_panel(pid)
+    assert image_reqs[-1].negative_prompt == expected
+
+    await dispose_engine()
+
+
+@pytest.mark.asyncio
+async def test_keyframe_negative_prompt_wired_and_free_text_fallback(tmp_path, monkeypatch):
+    """FR-12.3：关键帧请求携带画风负面词；重绘沿用；自由文本画风不注入。"""
+    from app.config import Settings
+    from app.db import dispose_engine, init_engine, init_schema
+    from app.modules.protocols.mock import mock_image_port
+    from app.modules.spec.service import approve_spec, commit_spec
+    from app.modules.keyframe.service import generate_keyframes, regenerate_keyframe
+
+    settings = Settings(database_url=f"sqlite+aiosqlite:///{tmp_path / 'negkf.db'}")
+    init_engine(settings)
+    await init_schema()
+
+    from app.models import VideoProject
+    async with get_session() as session:
+        session.add(VideoProject(id="p1", source_text="", status="DRAFTING", created_at="t", updated_at="t"))
+        await session.commit()
+
+    def _shot_list(bible_id, shot_id):
+        return {
+            "id": f"sl:{bible_id}", "projectId": "p1", "bibleVersionId": bible_id, "version": 1,
+            "shots": [{"id": shot_id, "order": 0, "durationSec": 4.0, "characterIds": [],
+                       "visualPrompt": "特写", "motionPrompt": "推近"}],
+        }
+
+    preset_bible = {"id": "b1", "projectId": "p1", "version": 1, "logline": "x", "genre": "drama",
+                    "style": "guofeng-ink", "characters": [], "locations": [], "constraints": []}
+    free_bible = {"id": "b2", "projectId": "p1", "version": 2, "logline": "x", "genre": "drama",
+                  "style": "国风水墨", "characters": [], "locations": [], "constraints": []}
+
+    preset_spec = await commit_spec("p1", "drama", preset_bible, shot_list=_shot_list("b1", "s1"))
+    free_spec = await commit_spec("p1", "drama", free_bible, shot_list=_shot_list("b2", "s2"))
+    await approve_spec(preset_spec.id)
+    await approve_spec(free_spec.id)
+
+    image_reqs = []
+    original_submit = mock_image_port.submit
+
+    async def spy(req):
+        image_reqs.append(req)
+        return await original_submit(req)
+
+    monkeypatch.setattr(mock_image_port, "submit", spy)
+
+    expected = "photorealistic, 3d render, western style"
+    kfs = await generate_keyframes(preset_spec.id)
+    assert kfs[0]["negativePrompt"] == expected
+    assert image_reqs[0].negative_prompt == expected
+
+    regenerated = await regenerate_keyframe(kfs[0]["id"])
+    assert regenerated["negativePrompt"] == expected
+    assert image_reqs[-1].negative_prompt == expected
+
+    free_kfs = await generate_keyframes(free_spec.id)
+    assert free_kfs[0]["negativePrompt"] is None
+    assert image_reqs[-1].negative_prompt is None  # 自由文本画风：不注入预设负面词
+
+    await dispose_engine()

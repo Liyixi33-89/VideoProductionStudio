@@ -163,6 +163,7 @@ export const MangaPanelSchema = z.object({
   visualPrompt: z.string(),
   bubbleText: z.array(z.string()),
   shotSize: ShotSizeSchema.optional(),
+  hook: HookTypeSchema.optional(), // 卡点：钩子/反转/悬念（阅读节奏）
   bubbleType: BubbleTypeSchema.optional(),
   bubblePosition: z.object({ x: z.number(), y: z.number() }).nullable().optional(),
   bubbleAnchor: BubbleAnchorSchema.optional(),

@@ -141,6 +141,7 @@ class Keyframe(Base):
     shot_id: Mapped[str] = mapped_column(String)
     version: Mapped[int] = mapped_column(Integer)
     prompt: Mapped[str] = mapped_column(Text)
+    negative_prompt: Mapped[str | None] = mapped_column(String, nullable=True)  # 画风通用负面词
     ref_images: Mapped[list] = mapped_column(JSON)
     url: Mapped[str | None] = mapped_column(String, nullable=True)
     protocol_id: Mapped[str] = mapped_column(String)
@@ -205,6 +206,8 @@ class MangaPanel(Base):
     visual_prompt: Mapped[str] = mapped_column(Text)
     bubble_text: Mapped[list] = mapped_column(JSON)
     shot_size: Mapped[str | None] = mapped_column(String, nullable=True)
+    hook: Mapped[str | None] = mapped_column(String, nullable=True)  # 卡点：钩子/反转/悬念
+    negative_prompt: Mapped[str | None] = mapped_column(String, nullable=True)  # 画风通用负面词
     bubble_type: Mapped[str | None] = mapped_column(String, nullable=True)
     bubble_position: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # 气泡锚点 {x,y}
     layout_hint: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # 构图留白约束

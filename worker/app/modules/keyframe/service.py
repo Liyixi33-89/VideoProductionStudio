@@ -16,10 +16,12 @@ from datetime import datetime, timezone
 
 from sqlalchemy import select
 
+from ...contracts.protocols import ImageGenerationRequest
 from ...db import get_session
 from ...models import Keyframe, KeyframeApproval, SpecVersion
 from ..character.service import resolve_reference_images
 from ..protocols.mock import mock_image_port
+from ..style.presets import negative_prompt_for, prompt_prefix_for
 
 
 class KeyframeError(ValueError):
@@ -32,8 +34,6 @@ def _now() -> str:
 
 def _build_prompt(story_bible: dict, shot: dict) -> str:
     """FR-4.1 / FR-5 / FR-12.3：提示词 = 画风前缀 + StoryBible 注入 + 景别/运镜 + 角色锚点。"""
-    from ..style.presets import prompt_prefix_for
-
     bible = story_bible
     style = bible.get("style", "")
     logline = bible.get("logline", "")
@@ -85,6 +85,9 @@ async def generate_keyframes(spec_id: str) -> list[dict]:
 
         story_bible = spec.story_bible_json
         shots = spec.shot_list_json.get("shots", [])
+        # FR-12.3：画风预设的负面词随每个关键帧生成请求下发（自由文本画风为 None）
+        style = story_bible.get("style", "")
+        negative_prompt = negative_prompt_for(style) if style else None
 
         results: list[dict] = []
         for shot in shots:
@@ -100,7 +103,7 @@ async def generate_keyframes(spec_id: str) -> list[dict]:
             # 提交 + 轮询到完成（mock：第二次 poll 即 done）
             idem_key = f"{spec_id}:{shot_id}:v1"
             job = await mock_image_port.submit(
-                _image_request(prompt, ref_images, idem_key)
+                _image_request(prompt, ref_images, idem_key, negative_prompt=negative_prompt)
             )
             await mock_image_port.poll(job.job_id)
             job = await mock_image_port.poll(job.job_id)
@@ -112,6 +115,7 @@ async def generate_keyframes(spec_id: str) -> list[dict]:
                 shot_id=shot_id,
                 version=1,
                 prompt=prompt,
+                negative_prompt=negative_prompt,
                 ref_images=ref_images,
                 url=job.result_url,
                 protocol_id="mock",
@@ -150,7 +154,12 @@ async def regenerate_keyframe(keyframe_id: str) -> dict:
         # 用原提示词与已解析的锚点重新生成（重绘同 prompt；后续可扩展局部修改）
         idem_key = f"{keyframe_id}:v{next_version}"
         job = await mock_image_port.submit(
-            _image_request(old.prompt, list(old.ref_images or []), idem_key)
+            _image_request(
+                old.prompt,
+                list(old.ref_images or []),
+                idem_key,
+                negative_prompt=old.negative_prompt,  # 重绘沿用同一画风负面词
+            )
         )
         await mock_image_port.poll(job.job_id)
         job = await mock_image_port.poll(job.job_id)
@@ -164,6 +173,7 @@ async def regenerate_keyframe(keyframe_id: str) -> dict:
             shot_id=old.shot_id,
             version=next_version,
             prompt=old.prompt,
+            negative_prompt=old.negative_prompt,
             ref_images=old.ref_images,
             url=job.result_url,
             protocol_id="mock",
@@ -232,12 +242,16 @@ async def get_keyframe(keyframe_id: str) -> dict | None:
         return _keyframe_to_view(row) if row is not None else None
 
 
-def _image_request(prompt: str, ref_images: list[str], idem_key: str) -> object:
-    """构造 ImageGenerationRequest（mock 需要 idemKey/prompt/refImages/aspectRatio）。"""
-    from ...contracts.protocols import ImageGenerationRequest
-
+def _image_request(
+    prompt: str,
+    ref_images: list[str],
+    idem_key: str,
+    negative_prompt: str | None = None,
+) -> ImageGenerationRequest:
+    """构造 ImageGenerationRequest：refImages 角色锚点 + 画风通用 negativePrompt。"""
     return ImageGenerationRequest(
         prompt=prompt,
+        negativePrompt=negative_prompt,
         refImages=ref_images,
         aspectRatio="16:9",
         idemKey=idem_key,
@@ -250,6 +264,7 @@ def _keyframe_to_view(row: Keyframe) -> dict:
         "shotId": row.shot_id,
         "version": row.version,
         "prompt": row.prompt,
+        "negativePrompt": row.negative_prompt,
         "refImages": list(row.ref_images or []),
         "url": row.url,
         "qcResult": row.qc_result,

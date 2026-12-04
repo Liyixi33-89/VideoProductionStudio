@@ -1,7 +1,7 @@
 # 静态连贯动漫能力核对与差距
 
 > 日期：2026-12-04
-> 状态：**实现状态快照**（P0 三项 + P1 三项 + P2 两项 + §2 遗留两项均已修，2026-12-04）
+> 状态：**实现状态快照**（P0 三项 + P1 三项 + P2 两项 + §2 遗留两项 + §7 两项均已修，2026-12-04）
 > 关联：`prd.md` FR-10A / FR-12 / FR-13、`architecture.md` ADR-7 / ADR-9、`research/generation-technical-notes.md`
 > 真源说明：功能定义以 `prd.md` 为准，架构以 `architecture.md` 为准；**本文只记录"文档承诺 vs 代码实现"的核对结果**，不修改需求范围。
 > 核对方法：逐项读 worker/client/server 源码取证，标注文件与行号；"✅"表示代码可运行路径已具备，"⚠️"表示有骨架但未接入，"❌"表示代码零实现。
@@ -143,4 +143,16 @@
 
 - `gap-analysis.md` 已于 2026-12-04 归档、不再更新；本文是其后新增的**实现状态核对**，不替代它。
 - `architecture.md` 仍是架构唯一真源；本文只暴露"代码未兑现文档"的具体位置。
-- P0 三项、P1 三项、P2 两项与 §2 遗留两项均已于 2026-12-04 修复（**54 项 pytest + 全仓 typecheck 通过**）；§4 总表已无 ❌ 项，本文转为完整实现状态快照。
+- P0 三项、P1 三项、P2 两项、§2 遗留两项与 §7 两项均已于 2026-12-04 修复（**58 项 pytest + 全仓 typecheck 通过**）；§4 总表已无 ❌ 项，本文转为完整实现状态快照。
+
+---
+
+## 7. 本轮补齐：阅读节奏与画风负面词（2026-12-04）
+
+| 项 | 处理 | 回归测试 |
+|----|------|----------|
+| 阅读节奏显式表达 | `MangaPanel.hook`（Pydantic + Zod）落库并注入 `卡点：` 提示词；`auto_layout` 对 reversal/cliffhanger 前加大留白，并在 `layoutSpec.cells` 写入 `rhythm` 节奏节点 | `test_manga_hook_rhythm_contract_prompt_and_layout` |
+| 画风 negativePrompt 接入 | `presets.negative_prompt_for()`（只认预设 id，自由文本返回 None）；画格生成/重绘、关键帧生成/重绘、角色资产生成的图片请求与 inpaint 请求均填 `negativePrompt`；画格与关键帧落库并在视图回显，重绘沿用 | `test_negative_prompt_for_preset_and_free_text`、`test_manga_negative_prompt_wired_to_generation_and_redraw`、`test_keyframe_negative_prompt_wired_and_free_text_fallback` |
+
+- 两项均为契约 + 服务层改动，未引入依赖；本轮新增 4 项 pytest，全仓 58 项 pytest + 四端 `tsc --noEmit` 通过。
+- 仍为 mock 的部分（真实模型/ControlNet 调用、Pillow 气泡与特效绘制、ffmpeg 合成、多语种翻译）不在本轮范围。
