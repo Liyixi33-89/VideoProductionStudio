@@ -1,7 +1,7 @@
-"""LLM 客户端（Anthropic 兼容协议）：M1 对话收敛的结构化输出。
+"""LLM 客户端：M1 对话收敛的结构化输出（多模态理解层）。
 
-设计：轻量 httpx 封装，走 Anthropic Messages API（/v1/messages，POST）。
-本模块只负责「发请求 + 从响应提取 JSON」，不落库、不做业务校验（校验在 service 层）。
+支持 anthropic / openai / gemini 三种兼容协议，由 LLM_PROVIDER 选择；
+本模块只负责「发请求 + 从响应提取 JSON」，不落库、不做业务校验。
 
 LLM 输出协议：要求模型返回严格 JSON（spec 草稿），不做自由文本；
 提取失败（无 JSON / 解析失败）抛 LLMOutputError，交由上层重试或提示。
@@ -14,6 +14,8 @@ import re
 from dataclasses import dataclass
 
 import httpx
+
+from ..protocols.http_adapter import _extract
 
 
 class LLMError(RuntimeError):
@@ -29,6 +31,7 @@ class LLMConfig:
     base_url: str
     api_key: str
     model: str
+    api_kind: str = "anthropic"
 
 
 _JSON_FENCE_RE = re.compile(r"```(?:json)?\s*([\s\S]*?)```", re.IGNORECASE)
@@ -79,25 +82,63 @@ def _extract_json(text: str) -> dict:
     return parsed
 
 
+def _build_request(
+    config: LLMConfig, system: str, user: str, max_tokens: int
+) -> tuple[str, dict[str, str], dict, str]:
+    """按 provider 协议构造 (url, headers, body, textPath)。"""
+    base = config.base_url.rstrip("/")
+    if config.api_kind == "openai":
+        return (
+            base + "/chat/completions",
+            {
+                "Authorization": f"Bearer {config.api_key}",
+                "content-type": "application/json",
+            },
+            {
+                "model": config.model,
+                "max_tokens": max_tokens,
+                "messages": [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": user},
+                ],
+            },
+            "choices[0].message.content",
+        )
+    if config.api_kind == "gemini":
+        return (
+            base + f"/models/{config.model}:generateContent",
+            {"x-goog-api-key": config.api_key, "content-type": "application/json"},
+            {
+                "systemInstruction": {"parts": [{"text": system}]},
+                "contents": [{"role": "user", "parts": [{"text": user}]}],
+                "generationConfig": {"maxOutputTokens": max_tokens},
+            },
+            "candidates[0].content.parts[0].text",
+        )
+    return (
+        base + "/v1/messages",
+        {
+            "x-api-key": config.api_key,
+            "anthropic-version": "2023-06-01",
+            "content-type": "application/json",
+        },
+        {
+            "model": config.model,
+            "max_tokens": max_tokens,
+            "system": system,
+            "messages": [{"role": "user", "content": user}],
+        },
+        "content[0].text",
+    )
+
+
 async def chat_json(config: LLMConfig, system: str, user: str, max_tokens: int = 4096) -> dict:
     """调用 LLM 并返回结构化 JSON（dict）。
 
-    - 认证：x-api-key + anthropic-version 头（Anthropic 兼容）。
-    - 只取首个 text 内容块；thinking 块跳过。
+    - 认证按 api_kind 选择；明文密钥只进请求头，不落日志。
     - 状态码非 2xx 抛 LLMError；输出非 JSON 抛 LLMOutputError。
     """
-    url = config.base_url.rstrip("/") + "/v1/messages"
-    headers = {
-        "x-api-key": config.api_key,
-        "anthropic-version": "2023-06-01",
-        "content-type": "application/json",
-    }
-    body = {
-        "model": config.model,
-        "max_tokens": max_tokens,
-        "system": system,
-        "messages": [{"role": "user", "content": user}],
-    }
+    url, headers, body, text_path = _build_request(config, system, user, max_tokens)
 
     try:
         async with httpx.AsyncClient(timeout=120.0) as client:
@@ -109,11 +150,16 @@ async def chat_json(config: LLMConfig, system: str, user: str, max_tokens: int =
         raise LLMError(f"LLM 返回 {resp.status_code}: {resp.text[:200]}")
 
     data = resp.json()
-    text_parts = [
-        block.get("text", "")
-        for block in data.get("content", [])
-        if block.get("type") == "text"
-    ]
-    if not text_parts:
+    if config.api_kind == "anthropic":
+        text_parts = [
+            block.get("text", "")
+            for block in data.get("content", [])
+            if block.get("type") == "text"
+        ]
+        text = "".join(text_parts)
+    else:
+        text = _extract(data, text_path) or ""
+
+    if not text:
         raise LLMOutputError("LLM 响应无 text 内容块")
-    return _extract_json("".join(text_parts))
+    return _extract_json(text if isinstance(text, str) else str(text))

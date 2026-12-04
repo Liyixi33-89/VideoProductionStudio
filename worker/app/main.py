@@ -92,6 +92,25 @@ from .modules.adaptation.service import (
     adapt_panel,
     list_adaptations,
 )
+from .contracts.production import (
+    ProviderSelectionRequest,
+    VideoProductionMode,
+)
+from .modules.production.service import (
+    build_media_config,
+    media_engine_available,
+    plan_production,
+)
+from .modules.protocols.resolver import (
+    ProviderSelectionError,
+    get_resolver,
+    init_resolver,
+)
+from .modules.media.service import (
+    MediaEngineError,
+    compose_slideshow,
+    stitch_images,
+)
 
 
 @asynccontextmanager
@@ -107,6 +126,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or load_settings()
     app = FastAPI(title="VPS Worker", lifespan=lifespan)
     app.state.settings = settings
+    init_resolver(settings)  # provider 选择/密钥解析唯一入口
 
     @app.get("/health")
     async def health() -> dict[str, object]:
@@ -119,6 +139,100 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/styles")
     async def list_styles() -> dict[str, object]:
         return {"items": [s.model_dump(mode="json", by_alias=True) for s in list_builtin_styles()]}
+
+    # ---------- 能力分层配置（理解 / 图像 / 视频 各自独立） ----------
+
+    @app.get("/config/providers")
+    async def list_provider_configs() -> dict[str, object]:
+        resolver = get_resolver()
+        configs = resolver.configs()
+        return {
+            "items": [config.model_dump(mode="json", by_alias=True) for config in configs.values()],
+            "presets": [preset.model_dump(mode="json", by_alias=True) for preset in resolver.presets()],
+        }
+
+    @app.post("/config/providers/select", status_code=200)
+    async def select_provider_endpoint(request: Request) -> Response:
+        """运行期选择某角色的 provider；只接受密钥引用（env:XXX），永不接收明文。"""
+        try:
+            selection = ProviderSelectionRequest.model_validate(await request.json())
+            result = get_resolver().select(
+                selection.role,
+                selection.provider_id,
+                model=selection.model,
+                base_url=selection.base_url,
+                api_key_ref=selection.api_key_ref,
+            )
+        except ProviderSelectionError as exc:
+            return JSONResponse(status_code=400, content={"error": "INVALID_PROVIDER_SELECTION", "details": str(exc)})
+        except Exception as exc:  # noqa: BLE001 - 契约校验失败统一 400
+            return JSONResponse(status_code=400, content={"error": "INVALID_PROVIDER_SELECTION", "details": str(exc)})
+        return JSONResponse(status_code=200, content=result.model_dump(mode="json", by_alias=True))
+
+    @app.get("/config/media")
+    async def get_media_config() -> dict[str, object]:
+        media = build_media_config(settings)
+        payload = media.model_dump(mode="json", by_alias=True)
+        payload["available"] = media_engine_available(media)
+        return payload
+
+    @app.post("/production/plan", status_code=200)
+    async def production_plan_endpoint(request: Request) -> Response:
+        """按生产方式返回链路与可行性；slideshow 不要求视频生成模型。"""
+        try:
+            payload = await request.json()
+            if not isinstance(payload, dict):
+                payload = {}
+            mode = VideoProductionMode(payload.get("mode", "slideshow"))
+        except (ValueError, Exception) as exc:  # noqa: BLE001 - JSON/枚举错误统一 400
+            return JSONResponse(
+                status_code=400,
+                content={"error": "INVALID_PRODUCTION_MODE", "details": str(exc)},
+            )
+        plan = plan_production(
+            mode,
+            get_resolver().configs(),
+            build_media_config(settings),
+        )
+        return JSONResponse(status_code=200, content=plan.model_dump(mode="json", by_alias=True))
+
+    @app.post("/media/stitch", status_code=200)
+    async def media_stitch_endpoint(request: Request) -> Response:
+        """多图纵向拼接长图（无需 AI API）。"""
+        try:
+            payload = await request.json()
+            if not isinstance(payload, dict):
+                payload = {}
+            result = stitch_images(
+                payload.get("imageUrls", []),
+                build_media_config(settings).output_dir,
+                payload.get("idemKey", "stitch"),
+                payload.get("format", "png"),
+            )
+        except MediaEngineError as exc:
+            return JSONResponse(status_code=400, content={"error": "MEDIA_ERROR", "details": str(exc)})
+        return JSONResponse(status_code=200, content=result)
+
+    @app.post("/media/slideshow", status_code=200)
+    async def media_slideshow_endpoint(request: Request) -> Response:
+        """图片合成视频（非图生视频）：真实调用 FFmpeg 产出 MP4。"""
+        try:
+            payload = await request.json()
+            if not isinstance(payload, dict):
+                payload = {}
+            result = await compose_slideshow(
+                payload.get("imageUrls", []),
+                payload.get("durations", []),
+                build_media_config(settings),
+                payload.get("idemKey", "slideshow"),
+                audio_path=payload.get("audioPath"),
+                srt_path=payload.get("srtPath"),
+                srt_text=payload.get("srtText"),
+                execute=payload.get("execute", True) is not False,
+            )
+        except MediaEngineError as exc:
+            return JSONResponse(status_code=409, content={"error": "MEDIA_ENGINE_UNAVAILABLE", "details": str(exc)})
+        return JSONResponse(status_code=200, content=result)
 
     # ---------- 角色视觉资产（定妆照 / 三视图 / 表情表） ----------
 
@@ -203,16 +317,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             idea = payload.get("idea", "")
             history = payload.get("history", [])
 
-            config = LLMConfig(
-                base_url=settings.llm_base_url,
-                api_key=settings.llm_api_key,
-                model=settings.llm_model,
-            )
-            if not config.base_url or not config.api_key or not config.model:
+            llm_config = get_resolver().llm_client_config()
+            if not llm_config or not all(
+                llm_config.get(key) for key in ("base_url", "api_key", "model")
+            ):
                 return JSONResponse(
                     status_code=503,
-                    content={"error": "LLM_NOT_CONFIGURED", "details": "缺少 LLM 环境变量"},
+                    content={"error": "LLM_NOT_CONFIGURED", "details": "缺少 LLM 配置或密钥环境变量"},
                 )
+            config = LLMConfig(
+                base_url=llm_config["base_url"],
+                api_key=llm_config["api_key"],
+                model=llm_config["model"],
+                api_kind=llm_config["api_kind"],
+            )
 
             draft = await generate_spec_draft(config, kind, idea, history)
         except SpecValidationError as exc:
@@ -355,7 +473,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     payload = {}
             except Exception:  # noqa: BLE001 - 空 body 兼容旧行为
                 payload = {}
-            result = await compose_video(spec_id, language=payload.get("language"))
+            result = await compose_video(spec_id, language=payload.get("language"), settings=settings)
         except ComposeError as exc:
             return JSONResponse(status_code=409, content={"error": "COMPOSE_ERROR", "details": str(exc)})
         return JSONResponse(status_code=201, content=result)

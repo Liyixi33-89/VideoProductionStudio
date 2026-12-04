@@ -123,6 +123,7 @@ export const GenerationJobSchema = z.object({
   error: z.string().nullable(),
   estimatedCost: z.number().nonnegative(),
   actualCost: z.number().nonnegative().nullable(),
+  degradeReason: z.string().nullable().optional(), // 供应商不支持的能力已忽略（如 ControlNet）
 });
 
 export type JobStatus = z.infer<typeof JobStatusSchema>;

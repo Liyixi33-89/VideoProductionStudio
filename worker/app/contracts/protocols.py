@@ -151,6 +151,8 @@ class GenerationJob(BaseModel):
     error: str | None
     estimated_cost: float = Field(alias="estimatedCost")
     actual_cost: float | None = Field(alias="actualCost")
+    # 能力降级说明：如供应商不支持 ControlNet 时已忽略控制图，而不是静默丢弃
+    degrade_reason: str | None = Field(default=None, alias="degradeReason")
 
 
 class CostEstimate(BaseModel):

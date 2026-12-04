@@ -7,7 +7,7 @@
   4. 逐镜强制确认：approve / reject，写 KeyframeApproval 记录；
      approve 后回写 Shot.approvedKeyframeVersionId（ADR-3 逐镜门）。
 
-当前用 mock_image_port（真实 provider 接入后替换，Port 契约不变）。
+图像端口由 ProviderResolver 按 image 角色解析；未配置 provider 时回退 mock，Port 契约不变。
 """
 
 from __future__ import annotations
@@ -16,11 +16,12 @@ from datetime import datetime, timezone
 
 from sqlalchemy import select
 
+from ...contracts.production import ProviderRole
 from ...contracts.protocols import ImageGenerationRequest
 from ...db import get_session
 from ...models import Keyframe, KeyframeApproval, SpecVersion
 from ..character.service import resolve_reference_images
-from ..protocols.mock import mock_image_port
+from ..protocols.resolver import get_port, port_model_id, port_provider_id
 from ..style.presets import negative_prompt_for, prompt_prefix_for
 
 
@@ -112,13 +113,14 @@ async def generate_keyframes(spec_id: str) -> list[dict]:
                 location_ids=[shot["locationId"]] if shot.get("locationId") else [],
             )
 
-            # 提交 + 轮询到完成（mock：第二次 poll 即 done）
+            # 提交 + 轮询到完成（mock 第二次 poll 即 done；真实 provider 轮询其作业）
             idem_key = f"{spec_id}:{shot_id}:v1"
-            job = await mock_image_port.submit(
+            port = get_port(ProviderRole.image)
+            job = await port.submit(
                 _image_request(prompt, ref_images, idem_key, negative_prompt=negative_prompt)
             )
-            await mock_image_port.poll(job.job_id)
-            job = await mock_image_port.poll(job.job_id)
+            await port.poll(job.job_id)
+            job = await port.poll(job.job_id)
             if job.status.value != "done":
                 raise KeyframeError(f"keyframe generation failed for shot '{shot_id}': {job.status.value}")
 
@@ -130,8 +132,8 @@ async def generate_keyframes(spec_id: str) -> list[dict]:
                 negative_prompt=negative_prompt,
                 ref_images=ref_images,
                 url=job.result_url,
-                protocol_id="mock",
-                model_id="mock",
+                protocol_id=port_provider_id(port),
+                model_id=port_model_id(port),
                 qc_result="passed",
                 approved_at=None,
                 superseded_by_id=None,
@@ -165,7 +167,8 @@ async def regenerate_keyframe(keyframe_id: str) -> dict:
 
         # 用原提示词与已解析的锚点重新生成（重绘同 prompt；后续可扩展局部修改）
         idem_key = f"{keyframe_id}:v{next_version}"
-        job = await mock_image_port.submit(
+        port = get_port(ProviderRole.image)
+        job = await port.submit(
             _image_request(
                 old.prompt,
                 list(old.ref_images or []),
@@ -173,8 +176,8 @@ async def regenerate_keyframe(keyframe_id: str) -> dict:
                 negative_prompt=old.negative_prompt,  # 重绘沿用同一画风负面词
             )
         )
-        await mock_image_port.poll(job.job_id)
-        job = await mock_image_port.poll(job.job_id)
+        await port.poll(job.job_id)
+        job = await port.poll(job.job_id)
         if job.status.value != "done":
             raise KeyframeError(f"keyframe regeneration failed: {job.status.value}")
 
@@ -188,8 +191,8 @@ async def regenerate_keyframe(keyframe_id: str) -> dict:
             negative_prompt=old.negative_prompt,
             ref_images=old.ref_images,
             url=job.result_url,
-            protocol_id="mock",
-            model_id="mock",
+            protocol_id=port_provider_id(port),
+            model_id=port_model_id(port),
             qc_result="passed",
             approved_at=None,
             superseded_by_id=None,

@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import select
 
+from ...contracts.production import ProviderRole
 from ...contracts.protocols import (
     ImageControl,
     ImageGenerationRequest,
@@ -29,8 +30,13 @@ from ...models import MangaPage as MangaPageRow
 from ...models import MangaPanel as MangaPanelRow
 from ...models import RenderJob, SpecVersion
 from ..character.service import resolve_reference_images
-from ..protocols.mock import compose_layout, mock_image_port, mock_inpaint_port
+from ..protocols.mock import compose_layout, mock_inpaint_port
 from ..protocols.registry import protocol_registry
+from ..protocols.resolver import (
+    get_port,
+    port_provider_id,
+    wait_for_job,
+)
 from ..style.presets import negative_prompt_for, prompt_prefix_for
 from ..translation.service import get_translation
 
@@ -49,11 +55,11 @@ def _now() -> str:
 def _control_support(protocol_id: str | None) -> bool:
     """P2：判断协议是否声明支持 ControlNet。
 
-    未指定 protocolId 时以实际使用的 mock 图像端口能力为准；显式指定时查
-    ProtocolRegistry。未注册或未声明 supportsControlnet 均视为不支持 → 降级并记录。
+    未指定 protocolId 时以实际图像端口（真实 provider 或 mock）能力为准；
+    显式指定时查 ProtocolRegistry。未注册或未声明 supportsControlnet 均视为不支持 → 降级并记录。
     """
     if protocol_id is None:
-        return mock_image_port.capabilities().supports_controlnet is True
+        return get_port(ProviderRole.image).capabilities().supports_controlnet is True
     descriptor = protocol_registry.get(protocol_id)
     return descriptor is not None and descriptor.capabilities.supports_controlnet is True
 
@@ -303,11 +309,14 @@ async def generate_panels(spec_id: str, protocol_id: str | None = None) -> list[
                     control=control if supports_control else None,
                     negative_prompt=negative_prompt,
                 )
-                job = await mock_image_port.submit(req)
-                await mock_image_port.poll(job.job_id)
-                job = await mock_image_port.poll(job.job_id)
+                port = get_port(ProviderRole.image, protocol_id)
+                job = await port.submit(req)
+                job = await wait_for_job(port, job.job_id)
                 if job.status.value != "done":
                     raise MangaError(f"panel generation failed for '{panel_id}': {job.status.value}")
+                control_degrade = _merge_degrade_reasons(
+                    control_degrade, getattr(job, "degrade_reason", None)
+                )
 
                 row = MangaPanelRow(
                     id=f"{spec_id}:{page_id}:{panel_id}",
@@ -391,12 +400,16 @@ async def regenerate_panel(
         ref_images = list(panel.ref_images or [])
         negative_prompt = panel.negative_prompt  # 重绘沿用同一画风负面词
         inpaint_degrade: str | None = None
-        port = mock_image_port
+        port = get_port(ProviderRole.image, protocol_id)
         mode = "full"
 
         if mask_image_url:
             descriptor = protocol_registry.get(protocol_id) if protocol_id else None
-            supports_inpaint = descriptor is not None and descriptor.capabilities.supports_inpainting is True
+            supports_inpaint = (
+                descriptor.capabilities.supports_inpainting is True
+                if descriptor is not None else
+                port.capabilities().supports_inpainting is True
+            )
             if supports_inpaint:
                 req = InpaintRequest(
                     sourceImageUrl=panel.image_url or "",
@@ -407,8 +420,9 @@ async def regenerate_panel(
                     refImages=ref_images,
                     idemKey=f"{panel_id}:inpaint",
                 )
-                job = await mock_inpaint_port.submit(req)
-                port = mock_inpaint_port
+                if port_provider_id(port) == "mock":
+                    port = mock_inpaint_port  # mock 保留独立 inpaint 端口，便于冒烟
+                job = await port.submit(req)
                 mode = "inpaint"
             else:
                 # FR-13.3：能力不支持 → 降级整图重绘并记录原因
@@ -434,16 +448,17 @@ async def regenerate_panel(
                 control=control if supports_control else None,
                 negative_prompt=negative_prompt,
             )
-            job = await mock_image_port.submit(req)
+            job = await port.submit(req)
 
-        await port.poll(job.job_id)
-        job = await port.poll(job.job_id)
+        job = await wait_for_job(port, job.job_id)
         if job.status.value != "done":
             raise MangaError(f"panel regeneration failed: {job.status.value}")
 
         panel.image_url = job.result_url
         panel.regenerate_mode = mode
-        panel.degrade_reason = _merge_degrade_reasons(inpaint_degrade, control_degrade)
+        panel.degrade_reason = _merge_degrade_reasons(
+            inpaint_degrade, control_degrade, getattr(job, "degrade_reason", None)
+        )
         panel.approved_at = None  # 重绘后需重新逐格确认
         await session.commit()
         return _panel_to_view(panel)

@@ -317,6 +317,21 @@ class GenerationJob(Base):
     updated_at: Mapped[str] = mapped_column(String)
 
 
+class ProviderJob(Base):
+    """真实 provider 的异步作业映射：本地幂等键 → 外部 job/operation id。
+
+    独立成表而非给 GenerationJob 加列，避免旧 dev.db 需要迁移；create_all 可直接补表。
+    """
+
+    __tablename__ = "provider_jobs"
+
+    job_key: Mapped[str] = mapped_column(String, primary_key=True)
+    provider_id: Mapped[str] = mapped_column(String)
+    external_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    degrade_reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[str] = mapped_column(String)
+
+
 # ---------- 系列 / 剧集 / 资产库（ADR-9 跨集一致性） ----------
 
 

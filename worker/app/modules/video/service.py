@@ -6,8 +6,8 @@
   3. 每镜独立：submit → poll 到 done，优先用已确认关键帧 URL 作为 keyframeUrl（FR-6.2）。
   4. 落 VideoClip（version 递增），并写 CostLedger（预估 + 实际，FR-9）。
 
-当前用 mock_video_port（真实 provider 接入后替换）。并行由调用方控制，
-本模块按顺序提交（每镜独立，幂等键隔离，天然可并行化）。
+视频端口由 ProviderResolver 按 video 角色解析（未配置则 mock），与图像 provider 相互独立。
+并行由调用方控制，本模块按顺序提交（每镜独立，幂等键隔离，天然可并行化）。
 """
 
 from __future__ import annotations
@@ -16,9 +16,10 @@ from datetime import datetime, timezone
 
 from sqlalchemy import select
 
+from ...contracts.production import ProviderRole
 from ...db import get_session
 from ...models import CostLedger, Keyframe, SpecVersion, VideoClip
-from ..protocols.mock import mock_video_port
+from ..protocols.resolver import get_port, port_model_id, port_provider_id, wait_for_job
 
 
 class VideoError(ValueError):
@@ -87,10 +88,10 @@ async def generate_videos(spec_id: str) -> list[dict]:
             idem_key = f"{spec_id}:{shot_id}:video:v1"
             request = _video_request(shot, approved_kf, duration, idem_key)
 
-            estimate = mock_video_port.estimate_cost(request)
-            job = await mock_video_port.submit(request)
-            await mock_video_port.poll(job.job_id)
-            job = await mock_video_port.poll(job.job_id)
+            port = get_port(ProviderRole.video)
+            estimate = port.estimate_cost(request)
+            job = await port.submit(request)
+            job = await wait_for_job(port, job.job_id)
             if job.status.value != "done":
                 raise VideoError(f"video generation failed for shot '{shot_id}': {job.status.value}")
 
@@ -101,8 +102,8 @@ async def generate_videos(spec_id: str) -> list[dict]:
                 keyframe_id=approved_kf.id,
                 version=1,
                 job_id=job.job_id,
-                protocol_id="mock",
-                model_id="mock",
+                protocol_id=port_provider_id(port),
+                model_id=port_model_id(port),
                 url=job.result_url,
                 duration_sec=duration,
                 qc_result="passed",

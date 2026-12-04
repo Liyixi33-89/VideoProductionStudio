@@ -12,10 +12,11 @@ from datetime import datetime, timezone
 
 from sqlalchemy import select
 
+from ...contracts.production import ProviderRole
 from ...contracts.protocols import ImageGenerationRequest
 from ...db import get_session
 from ...models import CharacterAsset, SpecVersion
-from ..protocols.mock import mock_image_port
+from ..protocols.resolver import get_port, port_model_id, port_provider_id, wait_for_job
 from ..style.presets import negative_prompt_for, prompt_prefix_for
 
 
@@ -123,9 +124,9 @@ async def generate_reference_asset(
             aspectRatio="16:9",
             idemKey=idem_key,
         )
-        job = await mock_image_port.submit(req)
-        await mock_image_port.poll(job.job_id)
-        job = await mock_image_port.poll(job.job_id)
+        port = get_port(ProviderRole.image)
+        job = await port.submit(req)
+        job = await wait_for_job(port, job.job_id)
         if job.status.value != "done":
             raise CharacterAssetError(f"character asset generation failed: {job.status.value}")
 
@@ -141,8 +142,8 @@ async def generate_reference_asset(
             prompt=prompt,
             ref_images=ref_images,
             image_url=job.result_url,
-            protocol_id="mock",
-            model_id="mock",
+            protocol_id=port_provider_id(port),
+            model_id=port_model_id(port),
             superseded_by_id=None,
             created_at=_now(),
         )

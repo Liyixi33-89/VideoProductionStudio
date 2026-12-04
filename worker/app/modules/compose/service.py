@@ -7,17 +7,23 @@
   4. 按台词与镜头时长推算 SRT 时间轴（FR-8.2）。
   5. 合成（mock 输出成片 URL）→ 落 RenderJob + 消耗记账。
 
-当前合成用 mock（真实 ffmpeg 接入后替换），SRT 是真实生成文本。
+视频片段来自 video Provider（file:// 真实资产）时，用媒体引擎真实合成 MP4；
+素材仍是 mock:// 占位时保留 mock 输出，方便无 Key 的开发冒烟。SRT 始终真实生成。
 """
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
+from pathlib import Path
 
 from sqlalchemy import select
 
+from ...config import Settings, load_settings
 from ...db import get_session
 from ...models import CostLedger, RenderJob, SpecVersion, VideoClip
+from ..media.service import compose_slideshow, resolve_media_path
+from ..production.service import build_media_config
 from ..protocols.mock import mock_tts_port
 from ..translation.service import get_translation
 
@@ -63,7 +69,46 @@ def _build_srt(shots: list[dict], clips: list[VideoClip]) -> str:
     return "\n".join(blocks)
 
 
-async def compose_video(spec_id: str, language: str | None = None) -> dict:
+async def _compose_render(
+    spec_id: str,
+    shots: list[dict],
+    clips: list[VideoClip],
+    srt: str,
+    settings: Settings | None = None,
+) -> tuple[str, str | None, str | None]:
+    """真实素材 → FFmpeg MP4；mock 素材 → 保留 mock URL（含降级说明）。"""
+    mock_url = f"mock://compose/{spec_id}.mp4"
+    clip_by_shot = {clip.shot_id: clip for clip in clips}
+    urls: list[str] = []
+    durations: list[float] = []
+    for shot in shots:
+        clip = clip_by_shot.get(shot.get("id"))
+        if clip is None or not clip.url:
+            continue
+        urls.append(clip.url)
+        durations.append(float(shot.get("durationSec") or clip.duration_sec or 4.0))
+
+    if not urls or any(resolve_media_path(url) is None for url in urls):
+        return mock_url, "视频片段仍为 mock:// 占位或缺失；未执行 FFmpeg 合成", None
+
+    media = build_media_config(settings or load_settings())
+    result = await compose_slideshow(
+        urls,
+        durations,
+        media,
+        idem_key=f"{spec_id}:compose",
+        srt_text=srt or None,
+    )
+    safe_key = re.sub(r"[^A-Za-z0-9_.-]", "_", f"{spec_id}:compose")
+    srt_path = str(Path(media.output_dir) / f"{safe_key}.srt")
+    return result["outputUrl"], result.get("degradeReason"), srt_path if srt else None
+
+
+async def compose_video(
+    spec_id: str,
+    language: str | None = None,
+    settings: Settings | None = None,
+) -> dict:
     """合成短剧成片：TTS 旁白 + SRT 字幕 + 合成落库。
 
     language 非空时取该语言译文（需先生成）用于 SRT 与 TTS（FR-12.5）。
@@ -125,9 +170,11 @@ async def compose_video(spec_id: str, language: str | None = None) -> dict:
         # SRT 字幕（目标语言译文）
         srt = _build_srt(localized_shots, clips)
 
-        # 合成（mock 输出成片 URL）
+        # 合成：真实片段走 FFmpeg，mock 片段保留 mock URL
         render_id = f"{spec_id}:compose:v1"
-        output_url = f"mock://compose/{spec_id}.mp4"
+        output_url, compose_degrade, srt_path = await _compose_render(
+            spec_id, localized_shots, clips, srt, settings=settings
+        )
         now = _now()
 
         row = RenderJob(
@@ -162,6 +209,8 @@ async def compose_video(spec_id: str, language: str | None = None) -> dict:
             "narrationUrls": narration_urls,
             "language": language,
             "translationId": translation["id"] if translation else None,
+            "srtPath": srt_path,
+            "degradeReason": compose_degrade,
         }
 
 
