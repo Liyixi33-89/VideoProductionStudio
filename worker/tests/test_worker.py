@@ -2117,3 +2117,40 @@ async def test_translations_generated_and_consumed_by_compose(tmp_path, monkeypa
         await compose_video(drama_spec.id, language="ko")
 
     await dispose_engine()
+
+
+# ---------- 真实 Pillow 排版渲染 ----------
+
+
+def test_pillow_render_layout_writes_real_png_and_pdf(tmp_path):
+    """真实排版：PNG/PDF 落盘且文件头正确，气泡/特效按实际绘制回显。"""
+    from PIL import Image
+
+    from app.contracts.protocols import LayoutRequest
+    from app.modules.render.service import render_layout
+
+    payload = {
+        "panels": [
+            {"imageUrl": "mock://asset/p1", "shape": "rect",
+             "bubbleText": ["你好"], "textBoxKind": "dialogue_bubble",
+             "effects": [{"kind": "concentration_lines"}]},
+            {"imageUrl": "mock://asset/p2", "shape": "tall",
+             "bubbleText": ["轰"], "textBoxKind": "sfx_sticker",
+             "effects": [{"kind": "speed_lines"}, {"kind": "sfx_sticker", "text": "轰"}]},
+        ],
+        "pageSize": "a4", "readingDirection": "ltr", "idemKey": "spec:1:compose",
+    }
+
+    png = render_layout(LayoutRequest.model_validate({**payload, "format": "png"}), tmp_path)
+    assert png.output_url.startswith("file://")
+    png_path = tmp_path / "spec_1_compose.png"  # 冒号 idemKey 被清洗为合法文件名
+    assert png_path.exists()
+    assert png_path.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+    with Image.open(png_path) as img:
+        assert img.size[0] > 0 and img.size[1] > 0
+    assert png.effects_applied == ["concentration_lines", "speed_lines", "sfx_sticker"]
+    assert png.text_boxes_applied == ["dialogue_bubble", "sfx_sticker"]
+
+    pdf = render_layout(LayoutRequest.model_validate({**payload, "format": "pdf"}), tmp_path)
+    pdf_path = tmp_path / "spec_1_compose.pdf"
+    assert pdf_path.exists() and pdf_path.read_bytes()[:4] == b"%PDF"

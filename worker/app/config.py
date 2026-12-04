@@ -17,6 +17,7 @@ class Settings:
     llm_base_url: str = ""
     llm_api_key: str = ""
     llm_model: str = ""
+    render_output_dir: str = "./data/renders"  # 真实排版渲染输出目录
 
 
 def load_settings() -> Settings:
@@ -28,4 +29,5 @@ def load_settings() -> Settings:
         llm_base_url=os.getenv("ANTHROPIC_BASE_URL", ""),
         llm_api_key=os.getenv("ANTHROPIC_API_KEY", ""),
         llm_model=os.getenv("ANTHROPIC_MODEL", ""),
+        render_output_dir=os.getenv("WORKER_RENDER_OUTPUT_DIR", "./data/renders"),
     )

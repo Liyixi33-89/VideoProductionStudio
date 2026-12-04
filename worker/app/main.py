@@ -86,6 +86,7 @@ from .modules.translation.service import (
     get_translation,
     list_translations,
 )
+from .modules.render.service import render_layout
 
 
 @asynccontextmanager
@@ -554,6 +555,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/mock/layout/compose", status_code=202)
     async def compose(req: LayoutRequest) -> dict[str, object]:
         result = await compose_layout(req)
+        return result.model_dump(mode="json", by_alias=True)
+
+    @app.post("/render/layout", status_code=200)
+    async def render_layout_endpoint(req: LayoutRequest) -> dict[str, object]:
+        """真实 Pillow 排版：绘制气泡/文本框/特效并写出 PNG/PDF。"""
+        result = render_layout(req, settings.render_output_dir)
         return result.model_dump(mode="json", by_alias=True)
 
     @app.get("/mock/jobs/{job_id}")
