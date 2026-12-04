@@ -42,7 +42,7 @@ from .modules.spec.service import (
     list_specs,
     reject_spec,
 )
-from .modules.spec.llm import LLMConfig, LLMError, LLMOutputError
+from .modules.spec.llm import LLMConfig, LLMError, LLMOutputError, chat_raw
 from .modules.style.presets import list_builtin_styles
 from .modules.keyframe.service import (
     KeyframeError,
@@ -106,6 +106,8 @@ from .modules.protocols.resolver import (
     get_resolver,
     init_resolver,
 )
+from .contracts.budget import BudgetUpdateRequest
+from .modules.budget.service import BudgetError, get_budget, set_budget
 from .modules.media.service import (
     MediaEngineError,
     compose_slideshow,
@@ -169,12 +171,59 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return JSONResponse(status_code=400, content={"error": "INVALID_PROVIDER_SELECTION", "details": str(exc)})
         return JSONResponse(status_code=200, content=result.model_dump(mode="json", by_alias=True))
 
+    @app.post("/llm/test", status_code=200)
+    async def test_llm_endpoint() -> Response:
+        """最小请求验证当前 LLM 的 Key/端点/模型（不要求 JSON 输出，密钥不回显）。"""
+        cfg = get_resolver().llm_client_config()
+        if not cfg or not all(cfg.get(key) for key in ("base_url", "api_key", "model")):
+            return JSONResponse(
+                status_code=503,
+                content={"error": "LLM_NOT_CONFIGURED", "details": "请设置 LLM_API_KEY 环境变量（桌面端可在设置页加密保存）"},
+            )
+        try:
+            status, reply = await chat_raw(LLMConfig(**cfg), "只回复 OK", "ping", max_tokens=128)
+        except LLMError as exc:
+            return JSONResponse(status_code=502, content={"error": "LLM_ERROR", "details": str(exc)})
+        except LLMOutputError as exc:
+            return JSONResponse(status_code=502, content={"error": "LLM_OUTPUT_ERROR", "details": str(exc)})
+        return JSONResponse(
+            status_code=200,
+            content={
+                "ok": True,
+                "statusCode": status,
+                "apiKind": cfg.get("api_kind"),
+                "model": cfg.get("model"),
+                "reply": reply,
+            },
+        )
+
     @app.get("/config/media")
     async def get_media_config() -> dict[str, object]:
         media = build_media_config(settings)
         payload = media.model_dump(mode="json", by_alias=True)
         payload["available"] = media_engine_available(media)
         return payload
+
+    # ---------- M5 预算上限（用户自设、默认关闭；只做预估与记账） ----------
+
+    @app.get("/projects/{project_id}/budget", status_code=200)
+    async def get_budget_endpoint(project_id: str) -> dict[str, object]:
+        """查询预算：limit=null 表示未设上限；spent 来自消耗账本。"""
+        view = await get_budget(project_id)
+        return view.model_dump(mode="json", by_alias=True)
+
+    @app.put("/projects/{project_id}/budget", status_code=200)
+    async def set_budget_endpoint(project_id: str, request: Request) -> Response:
+        """设置/取消预算（显式 null 取消）；不触发任何扣费。"""
+        try:
+            update = BudgetUpdateRequest.model_validate(await request.json())
+        except Exception as exc:  # noqa: BLE001 - 契约校验失败统一 400
+            return JSONResponse(status_code=400, content={"error": "INVALID_BUDGET", "details": str(exc)})
+        try:
+            view = await set_budget(project_id, update.limit)
+        except BudgetError as exc:
+            return JSONResponse(status_code=400, content={"error": "INVALID_BUDGET", "details": str(exc)})
+        return JSONResponse(status_code=200, content=view.model_dump(mode="json", by_alias=True))
 
     @app.post("/production/plan", status_code=200)
     async def production_plan_endpoint(request: Request) -> Response:

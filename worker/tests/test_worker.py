@@ -37,6 +37,64 @@ async def test_health(client):
     assert r.json()["service"] == "vps-worker"
 
 
+def test_extract_llm_text_fallbacks():
+    """OpenAI 兼容回退：主 content 为空时读 reasoning_content；anthropic 保持原样。"""
+    from app.modules.spec.llm import _extract_llm_text
+
+    path = "choices[0].message.content"
+    assert _extract_llm_text({"choices": [{"message": {"content": "OK"}}]}, "openai", path) == "OK"
+    assert _extract_llm_text(
+        {"choices": [{"message": {"content": None, "reasoning_content": "OK"}}]},
+        "openai",
+        path,
+    ) == "OK"
+    assert _extract_llm_text(
+        {"content": [{"type": "text", "text": "OK"}]}, "anthropic", "content[0].text"
+    ) == "OK"
+
+
+@pytest.mark.asyncio
+async def test_hy4_flash_is_default_llm_and_key_test_needs_key(client):
+    """测试默认 provider 为腾讯 HY4 flash；未填 Key 时 /llm/test 返回 503。"""
+    r = await client.get("/config/providers")
+    assert r.status_code == 200
+    assert "hy4-flash" in [p["id"] for p in r.json()["presets"]]
+    llm = next(item for item in r.json()["items"] if item["role"] == "llm")
+    assert llm["provider"] == "hy4-flash"
+    assert llm["modelName"] == "hy4-flash"
+    assert llm["apiKeyRef"] == "env:LLM_API_KEY"
+
+    t = await client.post("/llm/test")
+    assert t.status_code == 503
+    assert t.json()["error"] == "LLM_NOT_CONFIGURED"
+
+
+@pytest.mark.asyncio
+async def test_budget_endpoints_set_clear_and_validate(client):
+    """M5 预算：默认不设限；设置/取消上限；非法值 400；不触发扣费。"""
+    initial = await client.get("/projects/p1/budget")
+    assert initial.status_code == 200
+    assert initial.json()["limit"] is None
+    assert initial.json()["spent"] == 0
+    assert initial.json()["exceeded"] is False
+
+    r = await client.put("/projects/p1/budget", json={"limit": 12.5})
+    assert r.status_code == 200
+    assert r.json()["limit"] == 12.5
+    assert r.json()["exceeded"] is False
+
+    r2 = await client.get("/projects/p1/budget")
+    assert r2.json()["limit"] == 12.5
+
+    bad = await client.put("/projects/p1/budget", json={"limit": -1})
+    assert bad.status_code == 400
+    assert bad.json()["error"] == "INVALID_BUDGET"
+
+    cleared = await client.put("/projects/p1/budget", json={"limit": None})
+    assert cleared.status_code == 200
+    assert cleared.json()["limit"] is None
+
+
 @pytest.mark.asyncio
 async def test_submit_poll_idempotent(client):
     payload = {

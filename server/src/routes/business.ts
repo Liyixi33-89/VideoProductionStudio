@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import {
+  BudgetUpdateRequestSchema,
   ProviderSelectionRequestSchema,
   ProductionPlanRequestSchema,
 } from '@vps/shared';
@@ -21,7 +22,12 @@ export async function registerBusinessRoutes(
   // ---------- 能力分层配置 / 媒体引擎 ----------
   app.get('/config/providers', proxy);
   app.post('/config/providers/select', createValidatedProxy(workerBaseUrl, ProviderSelectionRequestSchema));
+  app.post('/llm/test', proxy); // 最小请求验证 Key/端点/模型，密钥不回显
   app.get('/config/media', proxy);
+
+  // ---------- M5 预算上限（限额写入先过 Zod 契约门） ----------
+  app.get('/projects/:projectId/budget', proxy);
+  app.put('/projects/:projectId/budget', createValidatedProxy(workerBaseUrl, BudgetUpdateRequestSchema));
   app.post('/production/plan', createValidatedProxy(workerBaseUrl, ProductionPlanRequestSchema));
   app.post('/media/stitch', proxy);
   app.post('/media/slideshow', proxy);

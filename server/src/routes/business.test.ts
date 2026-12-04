@@ -66,6 +66,41 @@ test('POST /config/providers/select 先 Zod 校验，再转发且拒绝明文 Ke
   assert.equal(calls.length, before); // 校验失败不跨进程转发
 });
 
+test('M5 预算路由：GET 代理，PUT 先 Zod 校验再转发', async () => {
+  respond = async () => new Response('{"projectId":"p1","limit":8,"spent":1,"currency":"USD","exceeded":false}', {
+    status: 200,
+    headers: { 'content-type': 'application/json' },
+  });
+  const ok = await app.inject({
+    method: 'PUT',
+    url: '/projects/p1/budget',
+    payload: { limit: 8 },
+  });
+  assert.equal(ok.statusCode, 200);
+  assert.equal(calls[0]?.url, 'http://worker.test:4101/projects/p1/budget');
+  assert.equal(calls[0]?.init?.method, 'PUT');
+
+  const cleared = await app.inject({
+    method: 'PUT',
+    url: '/projects/p1/budget',
+    payload: { limit: null },
+  });
+  assert.equal(cleared.statusCode, 200);
+
+  const before = calls.length;
+  const bad = await app.inject({
+    method: 'PUT',
+    url: '/projects/p1/budget',
+    payload: { limit: -3 },
+  });
+  assert.equal(bad.statusCode, 400);
+  assert.equal(calls.length, before); // 校验失败不跨进程转发
+
+  const get = await app.inject({ method: 'GET', url: '/projects/p1/budget' });
+  assert.equal(get.statusCode, 200);
+  assert.equal(calls.at(-1)?.url, 'http://worker.test:4101/projects/p1/budget');
+});
+
 test('GET 业务路径保留查询串', async () => {
   const res = await app.inject({ method: 'GET', url: '/projects/p1/specs?limit=2' });
   assert.equal(res.statusCode, 200);
@@ -75,6 +110,9 @@ test('GET 业务路径保留查询串', async () => {
 test('产线/审批/运行/动漫/适配/渲染等路由均已注册', async () => {
   const routes: Array<[string, string]> = [
     ['GET', '/config/media'],
+    ['POST', '/llm/test'],
+    ['GET', '/projects/p1/budget'],
+    ['PUT', '/projects/p1/budget'],
     ['POST', '/production/plan'],
     ['POST', '/media/stitch'],
     ['POST', '/media/slideshow'],
@@ -115,7 +153,7 @@ test('产线/审批/运行/动漫/适配/渲染等路由均已注册', async () 
     ['GET', '/styles'],
   ];
   for (const [method, url] of routes) {
-    const res = await app.inject({ method: method as 'GET' | 'POST', url });
+    const res = await app.inject({ method: method as 'GET' | 'POST' | 'PUT', url });
     assert.notEqual(res.statusCode, 404, `${method} ${url} should be registered`);
     assert.equal(calls.at(-1)?.url, `http://worker.test:4101${url}`);
   }
