@@ -1,8 +1,12 @@
 import type { FastifyInstance } from 'fastify';
 import {
+  BatchActionRequestSchema,
   BudgetUpdateRequestSchema,
+  EpisodeCreateRequestSchema,
+  PropCreateRequestSchema,
   ProviderSelectionRequestSchema,
   ProductionPlanRequestSchema,
+  SeriesCreateRequestSchema,
 } from '@vps/shared';
 import type { createWorkerProxy } from '../platform/worker-client.js';
 import { createValidatedProxy } from '../platform/worker-client.js';
@@ -68,6 +72,15 @@ export async function registerBusinessRoutes(
   app.post('/specs/:id/translations', proxy);
   app.get('/specs/:id/translations', proxy);
   app.get('/specs/:id/translations/:language', proxy);
+
+  // ---------- M6 系列化生产（写操作先过 Zod 契约门） ----------
+  app.get('/series', proxy);
+  app.post('/series', createValidatedProxy(workerBaseUrl, SeriesCreateRequestSchema));
+  app.get('/series/:id', proxy);
+  app.post('/series/:id/episodes', createValidatedProxy(workerBaseUrl, EpisodeCreateRequestSchema));
+  app.post('/series/:id/props', createValidatedProxy(workerBaseUrl, PropCreateRequestSchema));
+  app.get('/series/:id/reuse-context', proxy);
+  app.post('/series/:id/batch', createValidatedProxy(workerBaseUrl, BatchActionRequestSchema));
 
   // ---------- 工作流运行 ----------
   app.post('/runs', proxy);

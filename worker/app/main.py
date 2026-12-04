@@ -108,6 +108,23 @@ from .modules.protocols.resolver import (
 )
 from .contracts.budget import BudgetUpdateRequest
 from .modules.budget.service import BudgetError, get_budget, set_budget
+from .contracts.series import (
+    BatchActionRequest,
+    EpisodeCreateRequest,
+    PropCreateRequest,
+    SeriesCreateRequest,
+)
+from .modules.series.service import (
+    SeriesError,
+    batch_export,
+    batch_generate,
+    create_episode,
+    create_prop,
+    create_series,
+    get_series,
+    list_series,
+    reuse_context,
+)
 from .modules.media.service import (
     MediaEngineError,
     compose_slideshow,
@@ -682,6 +699,83 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except WorkflowError as exc:
             return JSONResponse(status_code=409, content={"error": "WORKFLOW_ERROR", "details": str(exc)})
         return JSONResponse(status_code=200, content=view)
+
+    # ---------- M6 系列化生产（FR-12 / ADR-9） ----------
+
+    @app.get("/series")
+    async def list_series_endpoint() -> dict[str, object]:
+        return {"items": await list_series()}
+
+    @app.post("/series", status_code=201)
+    async def create_series_endpoint(request: Request) -> Response:
+        try:
+            payload = SeriesCreateRequest.model_validate(await request.json())
+        except Exception as exc:  # noqa: BLE001 - 契约校验失败统一 400
+            return JSONResponse(status_code=400, content={"error": "INVALID_SERIES", "details": str(exc)})
+        return JSONResponse(
+            status_code=201,
+            content=await create_series(payload.title, payload.genre, payload.style),
+        )
+
+    @app.get("/series/{series_id}")
+    async def get_series_endpoint(series_id: str) -> Response:
+        view = await get_series(series_id)
+        if view is None:
+            return JSONResponse(status_code=404, content={"error": "SERIES_NOT_FOUND"})
+        return JSONResponse(status_code=200, content=view)
+
+    @app.post("/series/{series_id}/episodes", status_code=201)
+    async def create_episode_endpoint(series_id: str, request: Request) -> Response:
+        try:
+            payload = EpisodeCreateRequest.model_validate(await request.json())
+        except Exception as exc:  # noqa: BLE001
+            return JSONResponse(status_code=400, content={"error": "INVALID_EPISODE", "details": str(exc)})
+        try:
+            view = await create_episode(series_id, payload.index, payload.title, payload.synopsis)
+        except SeriesError as exc:
+            return JSONResponse(status_code=404, content={"error": "SERIES_NOT_FOUND", "details": str(exc)})
+        return JSONResponse(status_code=201, content=view)
+
+    @app.post("/series/{series_id}/props", status_code=201)
+    async def create_prop_endpoint(series_id: str, request: Request) -> Response:
+        try:
+            payload = PropCreateRequest.model_validate(await request.json())
+        except Exception as exc:  # noqa: BLE001
+            return JSONResponse(status_code=400, content={"error": "INVALID_PROP", "details": str(exc)})
+        try:
+            view = await create_prop(
+                series_id,
+                payload.kind.value,
+                payload.name,
+                payload.description,
+                payload.reference_image_url,
+                payload.tags,
+            )
+        except SeriesError as exc:
+            return JSONResponse(status_code=404, content={"error": "SERIES_NOT_FOUND", "details": str(exc)})
+        return JSONResponse(status_code=201, content=view)
+
+    @app.get("/series/{series_id}/reuse-context")
+    async def reuse_context_endpoint(series_id: str) -> Response:
+        try:
+            return JSONResponse(status_code=200, content=await reuse_context(series_id))
+        except SeriesError as exc:
+            return JSONResponse(status_code=404, content={"error": "SERIES_NOT_FOUND", "details": str(exc)})
+
+    @app.post("/series/{series_id}/batch", status_code=200)
+    async def batch_endpoint(series_id: str, request: Request) -> Response:
+        try:
+            payload = BatchActionRequest.model_validate(await request.json())
+        except Exception as exc:  # noqa: BLE001
+            return JSONResponse(status_code=400, content={"error": "INVALID_BATCH_ACTION", "details": str(exc)})
+        if await get_series(series_id) is None:
+            return JSONResponse(status_code=404, content={"error": "SERIES_NOT_FOUND"})
+        items = (
+            await batch_generate(series_id)
+            if payload.action == "generate"
+            else await batch_export(series_id)
+        )
+        return JSONResponse(status_code=200, content={"items": items})
 
     # ---------- FR-1.5 凭证管理（只存引用） ----------
 

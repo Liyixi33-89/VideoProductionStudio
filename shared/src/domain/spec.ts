@@ -142,6 +142,31 @@ export const PropSchema = z.object({
   tags: z.array(z.string()),
 });
 
+// 请求契约：网关契约门与 Pydantic 源对齐，缺省值由 worker 侧补齐
+export const SeriesCreateRequestSchema = z.object({
+  title: z.string().min(1),
+  genre: z.string().default(''),
+  style: z.string().min(1),
+});
+
+export const EpisodeCreateRequestSchema = z.object({
+  index: z.number().int().nonnegative(),
+  title: z.string().min(1),
+  synopsis: z.string().default(''),
+});
+
+export const PropCreateRequestSchema = z.object({
+  kind: z.enum(['prop', 'costume', 'scene', 'vehicle', 'other']),
+  name: z.string().min(1),
+  description: z.string().default(''),
+  referenceImageUrl: z.string().nullable().optional(),
+  tags: z.array(z.string()).default([]),
+});
+
+export const BatchActionRequestSchema = z.object({
+  action: z.enum(['generate', 'export']),
+});
+
 export type Series = z.infer<typeof SeriesSchema>;
 export type Episode = z.infer<typeof EpisodeSchema>;
 export type Prop = z.infer<typeof PropSchema>;
