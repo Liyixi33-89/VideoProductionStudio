@@ -23,17 +23,21 @@ let workerProc: ChildProcess | null = null;
 let mainWindow: BrowserWindow | null = null;
 
 function spawnGateway(): ChildProcess {
-  // 生产：使用 server/dist/index.js；开发：可用 tsx。这里统一用编译产物。
+  // dev：tsx 直接跑 server 源码（无需预编译）；prod：用 server/dist/index.js。
   const serverDir = path.resolve(__dirname, '../../server');
-  const entry = path.join(serverDir, 'dist', 'index.js');
-  const child = spawn(process.execPath, [entry], {
+  const isDev = process.env.VITE_DEV_SERVER_URL != null;
+  const cmd = process.execPath;
+  const args = isDev
+    ? [path.join(serverDir, 'node_modules', 'tsx', 'dist', 'cli.mjs'), 'src/index.ts']
+    : [path.join(serverDir, 'dist', 'index.js')];
+  const child = spawn(cmd, args, {
     cwd: serverDir,
     env: {
       ...process.env,
       HOST: '127.0.0.1',
       PORT: String(GATEWAY_PORT),
       WORKER_BASE_URL: `http://127.0.0.1:${WORKER_PORT}`,
-      NODE_ENV: 'production',
+      NODE_ENV: isDev ? 'development' : 'production',
     },
     stdio: 'inherit',
   });
