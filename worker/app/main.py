@@ -29,6 +29,7 @@ from .modules.protocols.mock import (
     mock_video_port,
 )
 from .modules.protocols.registry import protocol_registry
+from .modules.spec.service import SpecCommitError, SpecValidationError, commit_spec
 from .modules.style.presets import list_builtin_styles
 
 
@@ -57,6 +58,35 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/styles")
     async def list_styles() -> dict[str, object]:
         return {"items": [s.model_dump(mode="json", by_alias=True) for s in list_builtin_styles()]}
+
+    @app.post("/projects/{project_id}/specs", status_code=201)
+    async def commit_spec_endpoint(project_id: str, request: Request) -> Response:
+        """提交一个不可变规格快照（M1 对话收敛后的落库入口）。"""
+        try:
+            payload = await request.json()
+            kind = payload.get("kind")
+            spec = await commit_spec(
+                project_id=project_id,
+                kind=kind,
+                story_bible=payload.get("storyBible", {}),
+                shot_list=payload.get("shotList"),
+                panel_script=payload.get("panelScript"),
+            )
+        except SpecValidationError as exc:
+            return JSONResponse(status_code=422, content={"error": "INVALID_SPEC", "details": str(exc)})
+        except SpecCommitError as exc:
+            return JSONResponse(status_code=404, content={"error": "PROJECT_NOT_FOUND", "details": str(exc)})
+
+        return JSONResponse(
+            status_code=201,
+            content={
+                "id": spec.id,
+                "projectId": spec.project_id,
+                "version": spec.version,
+                "kind": spec.kind,
+                "status": spec.status,
+            },
+        )
 
     @app.post("/protocols", status_code=201)
     async def register_protocol(request: Request) -> Response:

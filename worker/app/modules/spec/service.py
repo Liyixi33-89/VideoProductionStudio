@@ -9,9 +9,14 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from pydantic import ValidationError
+from sqlalchemy import select
 
 from ...contracts.spec import PanelScript, ShotList, StoryBible
+from ...db import get_session
+from ...models import SpecVersion, VideoProject
 
 
 class SpecValidationError(ValueError):
@@ -44,3 +49,70 @@ def _validate(model: type, payload: dict, name: str):
 def dump_for_storage(instance) -> dict:
     """契约实例 → 落库 JSON（camelCase wire 格式，与 TS 侧一致）。"""
     return instance.model_dump(mode="json", by_alias=True)
+
+
+class SpecCommitError(ValueError):
+    """规格提交失败：项目不存在或版本冲突。"""
+
+
+async def commit_spec(
+    project_id: str,
+    kind: str,
+    story_bible: dict,
+    shot_list: dict | None = None,
+    panel_script: dict | None = None,
+) -> SpecVersion:
+    """校验并落库一个不可变规格快照，版本递增。
+
+    流程（对应 architecture.md §6.1）：
+    1. StoryBible 强校验；按 kind（drama/manga）校验对应分镜。
+    2. 查项目当前最大版本 → 新版本 = 最大 + 1。
+    3. 写 SpecVersion（status=DRAFT），并把 project.current_spec_version_id 指向新版本。
+
+    校验失败抛 SpecValidationError；项目不存在抛 SpecCommitError。
+    """
+    bible = validate_story_bible(story_bible)
+    shot_instance = validate_shot_list(shot_list) if shot_list is not None else None
+    panel_instance = validate_panel_script(panel_script) if panel_script is not None else None
+
+    # 产线类型与分镜一致性：drama 必带 shot_list，manga 必带 panel_script
+    if kind == "drama" and shot_instance is None:
+        raise SpecValidationError("drama 产线必须提供 shotList")
+    if kind == "manga" and panel_instance is None:
+        raise SpecValidationError("manga 产线必须提供 panelScript")
+
+    async with get_session() as session:
+        project = await session.get(VideoProject, project_id)
+        if project is None:
+            raise SpecCommitError(f"project '{project_id}' not found")
+
+        # 计算下一版本号（同项目下最大版本 + 1）
+        max_version = await session.scalar(
+            select(SpecVersion.version)
+            .where(SpecVersion.project_id == project_id)
+            .order_by(SpecVersion.version.desc())
+            .limit(1)
+        )
+        next_version = (max_version or 0) + 1
+
+        now = datetime.now(timezone.utc).isoformat()
+        spec_id = f"{project_id}:spec:{next_version}"
+
+        row = SpecVersion(
+            id=spec_id,
+            project_id=project_id,
+            version=next_version,
+            kind=kind,
+            story_bible_json=dump_for_storage(bible),
+            shot_list_json=dump_for_storage(shot_instance) if shot_instance is not None else None,
+            panel_script_json=dump_for_storage(panel_instance) if panel_instance is not None else None,
+            status="DRAFT",
+            approved_at=None,
+            superseded_by_id=None,
+            created_at=now,
+        )
+        session.add(row)
+        project.current_spec_version_id = spec_id
+        project.updated_at = now
+        await session.commit()
+        return row

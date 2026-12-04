@@ -6,7 +6,7 @@ import pytest
 import httpx
 
 from app.config import Settings
-from app.db import dispose_engine, init_engine, init_schema
+from app.db import dispose_engine, get_session, init_engine, init_schema
 from app.main import create_app
 from app.contracts.protocols import ImageGenerationRequest, ProtocolDescriptor
 from app.contracts.spec import Shot, ShotList, Series, StoryBible
@@ -381,3 +381,96 @@ def test_failover_candidates_by_capability():
     c = _make_proto("c", i2v=True)
     picked = candidates_for_capability([a, b, c], "supports_image_to_video")
     assert [p.id for p in picked] == ["b", "c"]
+
+
+# ---------- M1 规格保存链路 ----------
+
+
+def _bible_payload() -> dict:
+    return {
+        "id": "b1",
+        "projectId": "p1",
+        "version": 1,
+        "logline": "log",
+        "genre": "drama",
+        "style": "anime-clean",
+        "characters": [],
+        "locations": [],
+        "constraints": [],
+    }
+
+
+def _shot_list_payload() -> dict:
+    return {
+        "id": "sl1",
+        "projectId": "p1",
+        "bibleVersionId": "b1",
+        "version": 1,
+        "shots": [{
+            "id": "s1",
+            "order": 0,
+            "durationSec": 4.0,
+            "characterIds": [],
+            "visualPrompt": "特写",
+            "motionPrompt": "推近",
+            "shotSize": "close_up",
+        }],
+    }
+
+
+@pytest.mark.asyncio
+async def test_commit_spec_persists_and_increments(tmp_path):
+    """规格提交：落库 + 版本递增 + 项目 current_spec_version_id 更新。"""
+    from app.db import init_engine, init_schema, dispose_engine
+    from app.config import Settings
+    from app.modules.spec.service import commit_spec
+
+    settings = Settings(database_url=f"sqlite+aiosqlite:///{tmp_path / 'spec.db'}")
+    init_engine(settings)
+    await init_schema()
+
+    # 建项目
+    from app.models import VideoProject
+    async with get_session() as session:
+        session.add(VideoProject(
+            id="p1", source_text="", status="DRAFTING",
+            created_at="t", updated_at="t",
+        ))
+        await session.commit()
+
+    v1 = await commit_spec("p1", "drama", _bible_payload(), shot_list=_shot_list_payload())
+    v2 = await commit_spec("p1", "drama", _bible_payload(), shot_list=_shot_list_payload())
+    assert v1.version == 1
+    assert v2.version == 2
+    assert v2.story_bible_json["style"] == "anime-clean"
+
+    await dispose_engine()
+
+
+@pytest.mark.asyncio
+async def test_commit_spec_rejects_bad_kind(tmp_path):
+    """drama 缺 shotList 被拒；非法景别被拒。"""
+    from app.db import init_engine, init_schema, dispose_engine
+    from app.config import Settings
+    from app.modules.spec.service import SpecValidationError, commit_spec
+
+    settings = Settings(database_url=f"sqlite+aiosqlite:///{tmp_path / 'spec2.db'}")
+    init_engine(settings)
+    await init_schema()
+
+    from app.models import VideoProject
+    async with get_session() as session:
+        session.add(VideoProject(id="p1", source_text="", status="DRAFTING", created_at="t", updated_at="t"))
+        await session.commit()
+
+    # drama 缺 shotList
+    with pytest.raises(SpecValidationError):
+        await commit_spec("p1", "drama", _bible_payload())
+
+    # 非法景别
+    bad = _shot_list_payload()
+    bad["shots"][0]["shotSize"] = "not_a_size"
+    with pytest.raises(SpecValidationError):
+        await commit_spec("p1", "drama", _bible_payload(), shot_list=bad)
+
+    await dispose_engine()
