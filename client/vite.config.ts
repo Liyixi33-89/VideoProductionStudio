@@ -10,6 +10,8 @@ export default defineConfig({
       '/api': {
         target: 'http://127.0.0.1:4100',
         changeOrigin: true,
+        // 网关把业务路由注册在根路径（/config/providers 等），前端统一用 /api 前缀
+        rewrite: (path) => path.replace(/^\/api/, ''),
       },
     },
   },
