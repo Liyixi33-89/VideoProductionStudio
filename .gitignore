@@ -14,6 +14,7 @@ coverage/
 __pycache__/
 *.py[cod]
 .pytest_cache/
+pytest-of-*/
 *.db
 *.db-journal
 .ruff_cache/
