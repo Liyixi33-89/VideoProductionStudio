@@ -7,10 +7,11 @@
 //
 // 仅监听 127.0.0.1，避免固定端口冲突；崩溃时按需重启。
 
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, ipcMain, safeStorage, type IpcMainInvokeEvent } from 'electron';
 import { spawn, type ChildProcess } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createCredentialStore, type CredentialStore } from './credentials.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -29,6 +30,35 @@ function resolveResource(rel: string): string {
 let gatewayProc: ChildProcess | null = null;
 let workerProc: ChildProcess | null = null;
 let mainWindow: BrowserWindow | null = null;
+let credentials: CredentialStore | null = null;
+
+/** IPC 只允许来自本应用窗口的调用（preload 是唯一桥梁）。 */
+function assertOwnRenderer(event: IpcMainInvokeEvent): void {
+  if (!mainWindow || event.sender !== mainWindow.webContents) {
+    throw new Error('UNAUTHORIZED_RENDERER');
+  }
+}
+
+/**
+ * 凭证 IPC：渲染进程只在用户输入的瞬间拿到明文，主进程立即加密落盘；
+ * 对外只返回 env:XXX 引用名。明文不会进数据库、网关或日志。
+ */
+function registerCredentialIpc(): void {
+  ipcMain.handle('credentials:save', async (event, name: string, key: string) => {
+    assertOwnRenderer(event);
+    if (!credentials) throw new Error('CREDENTIAL_STORE_NOT_READY');
+    return credentials.save(name, key); // 只返回 { name, apiKeyRef }
+  });
+  ipcMain.handle('credentials:list', async (event) => {
+    assertOwnRenderer(event);
+    return credentials ? credentials.list() : [];
+  });
+  ipcMain.handle('credentials:remove', async (event, name: string) => {
+    assertOwnRenderer(event);
+    if (!credentials) throw new Error('CREDENTIAL_STORE_NOT_READY');
+    return credentials.remove(name);
+  });
+}
 
 function spawnGateway(): ChildProcess {
   // dev：tsx 直接跑 server 源码（无需预编译）；prod：用 server/dist/index.js。
@@ -57,18 +87,22 @@ function spawnGateway(): ChildProcess {
   return child;
 }
 
-function spawnWorker(): ChildProcess {
+async function spawnWorker(): Promise<ChildProcess> {
   const workerDir = resolveResource('worker');
   // 桌面版 SQLite 落 Electron 用户数据目录，避免写入应用安装目录（只读/污染问题）。
   const userDataDir = app.getPath('userData');
   const dbPath = process.env.WORKER_DATABASE_URL
     ? process.env.WORKER_DATABASE_URL
     : `sqlite+aiosqlite:///${path.join(userDataDir, 'vps.db').replace(/\\/g, '/')}`;
+  // 唯一解密点：主进程用 DPAPI 解出 Key，仅注入 worker 子进程环境。
+  // 明文不经过网关、渲染进程、数据库或日志。
+  const injectedKeys = credentials ? await credentials.exportEnv() : {};
   // uv run 管理 Python 环境；--directory 定位 pyproject.toml
   const child = spawn('uv', ['run', '--directory', workerDir, 'python', '-m', 'uvicorn', 'app.main:create_app', '--factory', '--port', String(WORKER_PORT)], {
     cwd: workerDir,
     env: {
       ...process.env,
+      ...injectedKeys,
       WORKER_HOST: '127.0.0.1',
       WORKER_PORT: String(WORKER_PORT),
       WORKER_DATABASE_URL: dbPath,
@@ -83,9 +117,9 @@ function spawnWorker(): ChildProcess {
   return child;
 }
 
-function startServices(): void {
+async function startServices(): Promise<void> {
   gatewayProc = spawnGateway();
-  workerProc = spawnWorker();
+  workerProc = await spawnWorker();
 }
 
 function stopServices(): void {
@@ -123,8 +157,14 @@ function createWindow(): void {
   });
 }
 
-app.whenReady().then(() => {
-  startServices();
+app.whenReady().then(async () => {
+  // safeStorage 必须在 app ready 之后使用（Windows DPAPI 绑定当前用户）。
+  credentials = createCredentialStore({
+    safeStorage,
+    filePath: path.join(app.getPath('userData'), 'credentials.json'),
+  });
+  registerCredentialIpc();
+  await startServices();
   createWindow();
 
   app.on('activate', () => {

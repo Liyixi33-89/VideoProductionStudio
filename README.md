@@ -97,6 +97,22 @@ pnpm test:worker     # 仅 Python worker 测试
 - 图片合成视频不需要视频模型：`POST /production/plan` 对 `slideshow` 返回 `requiresVideoModel=false`；`POST /media/slideshow` 真实执行 FFmpeg 产出 MP4。
 - `POST /media/stitch` 仅做图片拼接长图，不调用任何 AI API。
 
+### 真实 API Key 的最安全接入方式
+
+原则：**明文只进进程环境变量，不进仓库/数据库/网关/事件/日志；配置层只持有 `env:XXX` 引用。**
+
+1. **桌面端（推荐）**：在设置里保存 Key（`window.vps.credentials.save('IMAGE_API_KEY', 'sk-...')`）。Electron 主进程用 `safeStorage`（Windows DPAPI）加密后写入 `%APPDATA%/VideoProductionStudio/credentials.json`（0600），接口只返回 `{ name, apiKeyRef: 'env:IMAGE_API_KEY' }`。启动 worker 时主进程是**唯一解密点**，把 Key 注入 worker 子进程环境变量；渲染进程、TS 网关、SQLite 都拿不到明文。可调用 `window.vps.credentials.list()` 查看引用名、`remove(name)` 删除。
+2. **自建 Web / 开发**：把 Key 放进 worker 进程的环境（systemd `Environment=`、Docker secrets、`$env:IMAGE_API_KEY=...` 后启动），**不要**写进任何被 git 跟踪的文件。启动脚本示例：
+   ```powershell
+   $env:IMAGE_API_KEY = '<你的 Key>'   # 仅当前 shell 会话
+   pnpm dev:worker
+   ```
+3. **选择 provider**：调用 `POST /config/providers/select`，只传引用名，例如
+   `{"role":"image","providerId":"gemini-compatible","apiKeyRef":"env:IMAGE_API_KEY"}`。
+   接口会拒绝 `sk-...` 这类明文；`/config/providers` 也只显示 `apiKeyRef`。
+4. **轮换与最小权限**：各角色用独立 Key（`LLM_API_KEY` / `IMAGE_API_KEY` / `VIDEO_API_KEY`），按供应商后台设预算与过期时间；桌面端改 Key 后需重启应用（环境变量在 spawn 时注入）。凭证文件名只允许 `*_API_KEY`，防止覆盖 `PATH` 等进程变量。
+5. **当前边界**：LLM（剧本收敛）、图像、视频调用已走真实 provider；翻译、视觉识别、TTS 仍是确定性 mock，尚未消费 Key，替换对应 mock 函数即可，契约不变。
+
 ## 仓库结构
 
 ```

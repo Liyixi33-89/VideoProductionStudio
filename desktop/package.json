@@ -8,6 +8,7 @@
     "dev": "cross-env VITE_DEV_SERVER_URL=http://localhost:5173 electron .",
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test dist/credentials.test.js",
     "dist:win": "electron-builder --win"
   },
   "devDependencies": {

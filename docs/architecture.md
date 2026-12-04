@@ -616,6 +616,8 @@ POST /media/slideshow             // 图片合成视频：真实 FFmpeg → MP4�
 ### 8.3 密钥与成本
 
 - API Key 只存加密引用；不得进入事件、日志、提示词上下文或前端响应。
+- **桌面端实现**：Electron 主进程 `safeStorage`（Windows DPAPI）加密落 `%APPDATA%/VideoProductionStudio/credentials.json`；渲染进程经 preload IPC 只提交一次明文并拿到 `env:XXX` 引用，列表接口不返回密钥值。主进程是唯一解密点，在 spawn worker 时注入环境变量；网关与 SQLite 全程不见明文。凭证名仅允许 `*_API_KEY`，防止覆盖 `PATH` 等进程变量；密钥轮换需重启应用。
+- **自建 Web**：由部署方把 Key 注入 worker 进程环境（systemd / Docker secrets），同样只向 `/config/providers/select` 传 `env:XXX` 引用；明文 Key 永不进仓库或 API 请求体。
 - 成本按实际消耗（含重试与废弃）记入 `CostLedger`，仅供用户核对，不触发扣费。
 - 用户自设预算上限（可选）；超限阻断并请求确认，默认不设限。
 

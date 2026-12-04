@@ -218,3 +218,16 @@
 - 配置入口：`GET /config/providers`、`POST /config/providers/select`、`GET /config/media`、`POST /production/plan`、`POST /media/slideshow`、`POST /media/stitch`；样例见 `worker/.env.example`。
 - 边界：未配置 provider 时仍走 mock（旧链路零改动）；视频片段是 `mock://` 占位时成片合成降级为 mock URL；远程素材下载需先由 provider 落地为 `file://`。
 
+---
+
+## 12. 本轮补齐：真实 API Key 的安全接入（2026-12-04）
+
+| 项 | 处理 | 回归测试 |
+|----|------|----------|
+| 桌面端密钥落盘 | `desktop/src/credentials.ts`：主进程 `safeStorage`（Windows DPAPI）加密写 `userData/credentials.json`（0600/原子写），IPC 只返回 `{name, apiKeyRef:'env:XXX'}`；凭证名限 `*_API_KEY`，防止覆盖 `PATH` | `desktop/src/credentials.test.ts`（3 项）：密文落盘、list 不泄明文、拒绝非法名与安全存储不可用 |
+| 唯一解密点 | `desktop/src/main.ts` 在 spawn worker 时注入解密后的环境变量；preload 暴露 `credentials.save/list/remove`，渲染进程与网关永远拿不到已存 Key | 全仓 typecheck + build |
+| 文档化接入步骤 | README「真实 API Key 的最安全接入方式」+ architecture §8.3 + tech-stack §4.3：桌面 DPAPI / 自建 Web 环境变量两种路径，`/config/providers/select` 只传引用名 | — |
+
+- 边界：LLM/图像/视频已消费 Key；翻译、视觉识别、TTS 仍是确定性 mock，待替换对应函数即可，契约不变。
+
+
