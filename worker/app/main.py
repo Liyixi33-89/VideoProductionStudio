@@ -29,6 +29,7 @@ from .modules.protocols.mock import (
     mock_video_port,
 )
 from .modules.protocols.registry import protocol_registry
+from .modules.style.presets import list_builtin_styles
 
 
 @asynccontextmanager
@@ -52,6 +53,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/protocols")
     async def list_protocols() -> dict[str, object]:
         return {"items": [p.model_dump(mode="json", by_alias=True) for p in protocol_registry.list()]}
+
+    @app.get("/styles")
+    async def list_styles() -> dict[str, object]:
+        return {"items": [s.model_dump(mode="json", by_alias=True) for s in list_builtin_styles()]}
 
     @app.post("/protocols", status_code=201)
     async def register_protocol(request: Request) -> Response:

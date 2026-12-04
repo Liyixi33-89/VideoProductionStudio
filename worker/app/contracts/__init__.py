@@ -36,6 +36,8 @@ from .spec import (
     ShotList,
     ShotSize,
     StoryBible,
+    VisualStyle,
+    VisualStyleKind,
 )
 
 __all__ = [
@@ -72,4 +74,6 @@ __all__ = [
     "StoryBible",
     "TTSRequest",
     "VideoGenerationRequest",
+    "VisualStyle",
+    "VisualStyleKind",
 ]

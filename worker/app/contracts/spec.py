@@ -74,7 +74,7 @@ class StoryBible(StrictModel):
     version: int = Field(gt=0)
     logline: str
     genre: str
-    style: str
+    style: str  # 画风：自由文本，或引用 VisualStyle 预设 id（如 "anime-clean"）
     characters: list[Character]
     locations: list[Location]
     constraints: list[str]
@@ -197,6 +197,28 @@ class Prop(StrictModel):
     tags: list[str] = Field(default_factory=list)
 
 
+class VisualStyleKind(str, Enum):
+    anime = "anime"
+    manhwa = "manhwa"
+    guofeng = "guofeng"
+    realistic3d = "realistic3d"
+    cyberpunk = "cyberpunk"
+    watercolor = "watercolor"
+    chibi = "chibi"
+
+
+class VisualStyle(StrictModel):
+    """画风预设：可编辑模板，StoryBible.style 可引用其 id 保证系列调性一致。"""
+
+    id: str
+    name: str
+    kind: VisualStyleKind
+    description: str
+    prompt_prefix: str = Field(alias="promptPrefix")  # 注入生成提示词前的画风固定前缀
+    negative_prompt: str | None = Field(default=None, alias="negativePrompt")
+    builtin: bool = True
+
+
 __all__ = [
     "CameraMovement",
     "Character",
@@ -217,4 +239,6 @@ __all__ = [
     "ShotList",
     "ShotSize",
     "StoryBible",
+    "VisualStyle",
+    "VisualStyleKind",
 ]

@@ -296,3 +296,37 @@ async def test_spec_service_validates_story_bible_and_panel():
         }],
     }
     assert validate_panel_script(panel).pages[0].panels[0].shape == "rect"
+
+
+@pytest.mark.asyncio
+async def test_styles_builtin_list(client):
+    """画风预设库：/styles 返回内置预设，含预期 id 与 promptPrefix。"""
+    r = await client.get("/styles")
+    assert r.status_code == 200
+    items = r.json()["items"]
+    ids = {s["id"] for s in items}
+    assert "anime-clean" in ids
+    assert "guofeng-ink" in ids
+    assert "cyberpunk-neon" in ids
+    anime = next(s for s in items if s["id"] == "anime-clean")
+    assert anime["kind"] == "anime"
+    assert "anime style" in anime["promptPrefix"]
+    assert anime["builtin"] is True
+
+
+@pytest.mark.asyncio
+async def test_styles_contract_roundtrip():
+    """画风预设契约往返无损 + camelCase 对齐。"""
+    from app.contracts.spec import VisualStyle
+
+    style = VisualStyle.model_validate({
+        "id": "custom-x",
+        "name": "Custom",
+        "kind": "watercolor",
+        "description": "d",
+        "promptPrefix": "watercolor",
+        "builtin": False,
+    })
+    assert style.prompt_prefix == "watercolor"
+    assert style.model_dump(by_alias=True)["promptPrefix"] == "watercolor"
+    assert style.builtin is False

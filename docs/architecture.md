@@ -230,6 +230,7 @@ StoryBible (vN)  ──注入──>  KeyframeSpec (每镜)  ──锚定──>
 | `Series` | `id, title, genre, style, status` | 系列顶层容器；全系列统一画风，角色/场景/道具资产库 |
 | `Episode` | `id, seriesId, index, title, synopsis, projectId, status` | 系列下的一集，关联一个 `VideoProject` |
 | `Prop` | `id, seriesId, kind(prop\|costume\|scene\|vehicle\|other), name, description, referenceImageUrl, tags[]` | 跨集复用的道具/服装/场景/载具资产 |
+| `VisualStyle` | `id, name, kind, description, promptPrefix, negativePrompt?, builtin` | 画风预设（P2）：`StoryBible.style` 可引用其 id 保证系列调性一致 |
 | `VideoProject` | `id, sourceText, status, currentSpecVersionId, budgetLimit?, userSettingsId` | 产线根实体（单集）；`budgetLimit` 可空，用户自设 |
 | `SpecVersion` | `id, projectId, version, kind, storyBibleJson, shotListJson?, panelScriptJson?, status, approvedAt, supersededById` | 不可变规格快照容器；StoryBible + 对应分镜的固化版本 |
 | `StoryBible` | `id, projectId, seriesId?, version, characters[], locations[], style, constraints, approvedAt, supersededById` | 人物/场景/画风约束，全局唯一真相；`seriesId` 挂靠系列跨集复用 |
@@ -514,6 +515,7 @@ run.completed / run.failed / run.cancelled
 - location 先做同名归一，再生成场景参考图。
 - 禁止各镜头独立生成角色外观描述。
 - **系列级复用（ADR-9）**：同系列的 `characters` / `locations` 参考图（三视图/身份板/场景参考图）跨集复用，不逐集重抽；`Prop` 资产库提供道具/服装/场景/载具的可复用参考。
+- **画风统一（P2）**：`StoryBible.style` 可引用 `VisualStyle` 预设 id（如 `anime-clean` / `guofeng-ink` / `cyberpunk-neon`），`promptPrefix` 在每个生成节点前统一注入，`negativePrompt` 作为该画风通用负面词，保证整部剧视觉调性一致。
 
 ### 8.2 重试预算
 

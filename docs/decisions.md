@@ -35,6 +35,7 @@
 | 23 | **智能分镜结构化**：景别/运镜/卡点/情绪作为 `Shot` 结构化字段（非自由文本），LLM 输出强制约束 | 2026-12-04 | 用户 |
 | 24 | **系列化生产排期**：系列/资产库/批量导出/画风预设排入 M6（P1），多语种译配为可选 P2 | 2026-12-04 | 用户 |
 | 25 | **局部重绘（Inpainting）P1**：补 `InpaintPort` 与 `capabilities.supportsInpainting/supportsOutpainting`，修补穿帮细节避免整图重抽；不支持时降级整图重绘 | 2026-12-04 | 用户 |
+| 26 | **画风预设库 P2**：内置 `VisualStyle` 预设（日漫/韩漫/国风/3D/赛博/水彩/Q 版），`StoryBible.style` 可引用预设 id，`promptPrefix` 统一注入、`negativePrompt` 作为通用负面词 | 2026-12-04 | 用户 |
 
 ---
 

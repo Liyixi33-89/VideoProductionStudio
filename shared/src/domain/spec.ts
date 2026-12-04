@@ -61,7 +61,7 @@ export const StoryBibleSchema = z.object({
   version: z.number().int().positive(),
   logline: z.string(),
   genre: z.string(),
-  style: z.string(),
+  style: z.string(), // 画风：自由文本，或引用 VisualStyle 预设 id（如 "anime-clean"）保证系列一致
   characters: z.array(CharacterSchema),
   locations: z.array(LocationSchema),
   constraints: z.array(z.string()),
@@ -187,3 +187,18 @@ export type PanelScript = z.infer<typeof PanelScriptSchema>;
 
 export const PipelineKindSchema = z.enum(['drama', 'manga']);
 export type PipelineKind = z.infer<typeof PipelineKindSchema>;
+
+// ---------- 画风预设（P2：全系列统一视觉调性） ----------
+
+/** 画风预设：可编辑模板，StoryBible.style 可引用其 id 保证系列调性一致 */
+export const VisualStyleSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  kind: z.enum(['anime', 'manhwa', 'guofeng', 'realistic3d', 'cyberpunk', 'watercolor', 'chibi']),
+  description: z.string(),
+  promptPrefix: z.string(), // 注入生成提示词前的画风固定前缀
+  negativePrompt: z.string().optional(), // 该画风应避免的通用负面提示词
+  builtin: z.boolean().default(true), // true=内置预设，false=用户自定义
+});
+
+export type VisualStyle = z.infer<typeof VisualStyleSchema>;
