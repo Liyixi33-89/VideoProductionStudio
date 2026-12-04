@@ -1,4 +1,5 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
+import type { ZodTypeAny } from 'zod';
 
 /**
  * TS 网关 → Python worker 的 HTTP 代理（ADR-8）。
@@ -38,5 +39,29 @@ export function createWorkerProxy(
     const responseType = response.headers.get('content-type');
     if (responseType) reply.header('content-type', responseType);
     reply.send(text.length > 0 ? text : undefined);
+  };
+}
+
+/**
+ * 在转发前用 Zod 镜像契约校验请求体（tech-stack.md §3.2「网关做契约门」）。
+ * 校验失败直接回 400，不再跨进程转发到 worker，避免浪费一次往返。
+ */
+export function createValidatedProxy(
+  baseUrl: string,
+  bodySchema: ZodTypeAny,
+  rewritePath?: (url: string) => string,
+) {
+  const proxy = createWorkerProxy(baseUrl, rewritePath);
+
+  return async function validatedProxy(request: FastifyRequest, reply: FastifyReply): Promise<void> {
+    const parsed = bodySchema.safeParse(request.body ?? {});
+    if (!parsed.success) {
+      reply.code(400).send({
+        error: 'INVALID_REQUEST',
+        details: parsed.error.flatten(),
+      });
+      return;
+    }
+    return proxy(request, reply);
   };
 }

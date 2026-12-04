@@ -15,7 +15,7 @@ export async function createApp(config: Config): Promise<FastifyInstance> {
 
   await registerHealthRoutes(app, createWorkerProxy(config.WORKER_BASE_URL, () => '/health'));
   await registerProtocolRoutes(app, proxy);
-  await registerMockRoutes(app, proxy);
+  await registerMockRoutes(app, config.WORKER_BASE_URL);
 
   return app;
 }
