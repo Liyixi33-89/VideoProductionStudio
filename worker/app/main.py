@@ -1,0 +1,116 @@
+"""FastAPI 入口：Python AI worker 的 HTTP 边界。
+
+ADR-8：TS 网关 → 本服务只走 localhost HTTP；本服务不反向调用 TS。
+"""
+
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request, Response
+from fastapi.responses import JSONResponse
+
+from .config import Settings, load_settings
+from .contracts.protocols import (
+    ImageGenerationRequest,
+    LayoutRequest,
+    ProtocolDescriptor,
+    TTSRequest,
+    VideoGenerationRequest,
+)
+from .db import dispose_engine, init_engine, init_schema
+from .modules.protocols.mock import (
+    ALL_MOCK_PORTS,
+    compose_layout,
+    mock_image_port,
+    mock_tts_port,
+    mock_video_port,
+)
+from .modules.protocols.registry import protocol_registry
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    settings: Settings = app.state.settings
+    init_engine(settings)
+    await init_schema()
+    yield
+    await dispose_engine()
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or load_settings()
+    app = FastAPI(title="VPS Worker", lifespan=lifespan)
+    app.state.settings = settings
+
+    @app.get("/health")
+    async def health() -> dict[str, object]:
+        return {"ok": True, "service": "vps-worker"}
+
+    @app.get("/protocols")
+    async def list_protocols() -> dict[str, object]:
+        return {"items": [p.model_dump(mode="json", by_alias=True) for p in protocol_registry.list()]}
+
+    @app.post("/protocols", status_code=201)
+    async def register_protocol(request: Request) -> Response:
+        try:
+            payload = ProtocolDescriptor.model_validate(await request.json())
+        except Exception as exc:  # noqa: BLE001 - 契约校验失败统一回 400
+            return JSONResponse(
+                status_code=400,
+                content={"error": "INVALID_PROTOCOL", "details": str(exc)},
+            )
+        protocol_registry.register(payload)
+        return JSONResponse(status_code=201, content=payload.model_dump(mode="json", by_alias=True))
+
+    @app.delete("/protocols/{descriptor_id}", status_code=204)
+    async def unregister_protocol(descriptor_id: str) -> Response:
+        if not protocol_registry.unregister(descriptor_id):
+            return JSONResponse(status_code=404, content={"error": "PROTOCOL_NOT_FOUND"})
+        return Response(status_code=204)
+
+    @app.post("/mock/image/submit", status_code=202)
+    async def submit_image(req: ImageGenerationRequest) -> dict[str, object]:
+        job = await mock_image_port.submit(req)
+        estimate = mock_image_port.estimate_cost(req)
+        return {"jobId": job.job_id, "estimate": estimate.model_dump()}
+
+    @app.post("/mock/video/submit", status_code=202)
+    async def submit_video(req: VideoGenerationRequest) -> dict[str, object]:
+        job = await mock_video_port.submit(req)
+        estimate = mock_video_port.estimate_cost(req)
+        return {"jobId": job.job_id, "estimate": estimate.model_dump()}
+
+    @app.post("/mock/tts/submit", status_code=202)
+    async def submit_tts(req: TTSRequest) -> dict[str, object]:
+        job = await mock_tts_port.submit(req)
+        estimate = mock_tts_port.estimate_cost(req)
+        return {"jobId": job.job_id, "estimate": estimate.model_dump()}
+
+    @app.post("/mock/layout/compose", status_code=202)
+    async def compose(req: LayoutRequest) -> dict[str, object]:
+        result = await compose_layout(req)
+        return result.model_dump(mode="json", by_alias=True)
+
+    @app.get("/mock/jobs/{job_id}")
+    async def poll_job(job_id: str) -> Response:
+        for port in ALL_MOCK_PORTS:
+            try:
+                job = await port.poll(job_id)
+            except KeyError:
+                continue
+            return JSONResponse(content=job.model_dump(mode="json", by_alias=True))
+        return JSONResponse(status_code=404, content={"error": "JOB_NOT_FOUND"})
+
+    return app
+
+
+def main() -> None:
+    import uvicorn
+
+    settings = load_settings()
+    uvicorn.run(create_app(settings), host=settings.host, port=settings.port)
+
+
+if __name__ == "__main__":
+    main()

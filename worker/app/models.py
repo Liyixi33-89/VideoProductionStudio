@@ -1,0 +1,214 @@
+"""SQLAlchemy ORM：业务数据模型（与 docs/architecture.md §4 数据契约对齐）。
+
+版本化实体采用「新建记录 + 旧记录标 superseded_by_id」，不覆盖历史。
+"""
+
+from __future__ import annotations
+
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class VideoProject(Base):
+    __tablename__ = "video_projects"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    source_text: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String, default="DRAFTING")
+    current_spec_version_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    budget_limit: Mapped[float | None] = mapped_column(Float, nullable=True)
+    created_at: Mapped[str] = mapped_column(String)
+    updated_at: Mapped[str] = mapped_column(String)
+
+    runs: Mapped[list[WorkflowRun]] = relationship(back_populates="project")
+    cost_entries: Mapped[list[CostLedger]] = relationship(back_populates="project")
+
+
+class WorkflowRun(Base):
+    __tablename__ = "workflow_runs"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    project_id: Mapped[str] = mapped_column(ForeignKey("video_projects.id"))
+    kind: Mapped[str] = mapped_column(String)  # drama | manga
+    spec_version_id: Mapped[str] = mapped_column(String)
+    status: Mapped[str] = mapped_column(String)
+    current_stage: Mapped[str] = mapped_column(String)
+    checkpoint_ref: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[str] = mapped_column(String)
+    updated_at: Mapped[str] = mapped_column(String)
+
+    project: Mapped[VideoProject] = relationship(back_populates="runs")
+    events: Mapped[list[WorkflowEvent]] = relationship(back_populates="run")
+    cost_entries: Mapped[list[CostLedger]] = relationship(back_populates="run")
+
+
+class WorkflowEvent(Base):
+    __tablename__ = "workflow_events"
+    __table_args__ = (
+        UniqueConstraint("run_id", "idempotency_key", name="uq_event_run_idem"),
+        Index("ix_event_run_created", "run_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    run_id: Mapped[str] = mapped_column(ForeignKey("workflow_runs.id"))
+    type: Mapped[str] = mapped_column(String)
+    payload: Mapped[dict] = mapped_column(JSON)
+    idempotency_key: Mapped[str] = mapped_column(String)
+    created_at: Mapped[str] = mapped_column(String)
+
+    run: Mapped[WorkflowRun] = relationship(back_populates="events")
+
+
+class CostLedger(Base):
+    __tablename__ = "cost_ledger"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    run_id: Mapped[str] = mapped_column(ForeignKey("workflow_runs.id"))
+    project_id: Mapped[str] = mapped_column(ForeignKey("video_projects.id"))
+    shot_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    kind: Mapped[str] = mapped_column(String)  # image | video | tts | layout
+    estimated: Mapped[float] = mapped_column(Float)
+    actual: Mapped[float | None] = mapped_column(Float, nullable=True)
+    currency: Mapped[str] = mapped_column(String)
+    created_at: Mapped[str] = mapped_column(String)
+
+    run: Mapped[WorkflowRun] = relationship(back_populates="cost_entries")
+    project: Mapped[VideoProject] = relationship(back_populates="cost_entries")
+
+
+class ModelProtocol(Base):
+    __tablename__ = "model_protocols"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    name: Mapped[str] = mapped_column(String)
+    mode: Mapped[str] = mapped_column(String)  # builtin | custom
+    base_url: Mapped[str] = mapped_column(String)
+    auth_scheme: Mapped[str] = mapped_column(String)
+    request_mapping: Mapped[dict] = mapped_column(JSON)
+    response_mapping: Mapped[dict] = mapped_column(JSON)
+    capabilities: Mapped[dict] = mapped_column(JSON)
+    pricing: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[str] = mapped_column(String)
+    updated_at: Mapped[str] = mapped_column(String)
+
+
+class UserCredential(Base):
+    __tablename__ = "user_credentials"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    protocol_id: Mapped[str] = mapped_column(String)
+    api_key_ref: Mapped[str] = mapped_column(String)  # 引用名或密文，不明文
+    model_id: Mapped[str] = mapped_column(String)
+    created_at: Mapped[str] = mapped_column(String)
+
+
+class SpecVersion(Base):
+    __tablename__ = "spec_versions"
+    __table_args__ = (UniqueConstraint("project_id", "version", name="uq_spec_project_version"),)
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    project_id: Mapped[str] = mapped_column(ForeignKey("video_projects.id"))
+    version: Mapped[int] = mapped_column(Integer)
+    kind: Mapped[str] = mapped_column(String)
+    story_bible_json: Mapped[dict] = mapped_column(JSON)
+    shot_list_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    panel_script_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    status: Mapped[str] = mapped_column(String, default="DRAFT")
+    approved_at: Mapped[str | None] = mapped_column(String, nullable=True)
+    superseded_by_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[str] = mapped_column(String)
+
+
+class Keyframe(Base):
+    __tablename__ = "keyframes"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    shot_id: Mapped[str] = mapped_column(String)
+    version: Mapped[int] = mapped_column(Integer)
+    prompt: Mapped[str] = mapped_column(Text)
+    ref_images: Mapped[list] = mapped_column(JSON)
+    url: Mapped[str | None] = mapped_column(String, nullable=True)
+    protocol_id: Mapped[str] = mapped_column(String)
+    model_id: Mapped[str] = mapped_column(String)
+    qc_result: Mapped[str] = mapped_column(String)
+    approved_at: Mapped[str | None] = mapped_column(String, nullable=True)
+    superseded_by_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[str] = mapped_column(String)
+
+
+class VideoClip(Base):
+    __tablename__ = "video_clips"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    shot_id: Mapped[str] = mapped_column(String)
+    keyframe_id: Mapped[str] = mapped_column(String)
+    version: Mapped[int] = mapped_column(Integer)
+    job_id: Mapped[str] = mapped_column(String)
+    protocol_id: Mapped[str] = mapped_column(String)
+    model_id: Mapped[str] = mapped_column(String)
+    url: Mapped[str | None] = mapped_column(String, nullable=True)
+    duration_sec: Mapped[float] = mapped_column(Float)
+    qc_result: Mapped[str] = mapped_column(String)
+    superseded_by_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[str] = mapped_column(String)
+
+
+class MangaPage(Base):
+    __tablename__ = "manga_pages"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    project_id: Mapped[str] = mapped_column(String)
+    page_index: Mapped[int] = mapped_column(Integer)
+    layout_spec: Mapped[dict] = mapped_column(JSON)
+    status: Mapped[str] = mapped_column(String)
+    created_at: Mapped[str] = mapped_column(String)
+
+
+class MangaPanel(Base):
+    __tablename__ = "manga_panels"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    page_id: Mapped[str] = mapped_column(String)
+    order: Mapped[int] = mapped_column(Integer)
+    shape: Mapped[str] = mapped_column(String)
+    visual_prompt: Mapped[str] = mapped_column(Text)
+    bubble_text: Mapped[list] = mapped_column(JSON)
+    image_url: Mapped[str | None] = mapped_column(String, nullable=True)
+    approved_at: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[str] = mapped_column(String)
+
+
+class GenerationJob(Base):
+    """M0 mock 作业记录：submit 幂等键落库，poll 推进状态。"""
+
+    __tablename__ = "generation_jobs"
+    __table_args__ = (UniqueConstraint("job_key", name="uq_job_key"),)
+
+    job_key: Mapped[str] = mapped_column(String, primary_key=True)
+    kind: Mapped[str] = mapped_column(String)  # image | video | tts | layout
+    status: Mapped[str] = mapped_column(String)  # pending | running | done | failed | cancelled
+    result_url: Mapped[str | None] = mapped_column(String, nullable=True)
+    error: Mapped[str | None] = mapped_column(String, nullable=True)
+    estimated_cost: Mapped[float] = mapped_column(Float)
+    actual_cost: Mapped[float | None] = mapped_column(Float, nullable=True)
+    polls: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[str] = mapped_column(String)
+    updated_at: Mapped[str] = mapped_column(String)
+
+
+# 避免未使用导入告警（Boolean / Text 等由列定义直接引用）
+_ = (Boolean, Text)

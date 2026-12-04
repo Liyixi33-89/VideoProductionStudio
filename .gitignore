@@ -1,0 +1,20 @@
+node_modules/
+dist/
+*.log
+.env
+.env.local
+!.env.example
+data/
+coverage/
+.vscode/
+*.tsbuildinfo
+
+# Python worker
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.db
+*.db-journal
+.ruff_cache/
+

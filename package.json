@@ -1,0 +1,22 @@
+{
+  "name": "video-production-studio",
+  "private": true,
+  "license": "Apache-2.0",
+  "packageManager": "pnpm@9.15.9",
+  "engines": {
+    "node": ">=22.0.0",
+    "pnpm": ">=9.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @vps/server dev",
+    "dev:worker": "python -m uvicorn app.main:create_app --app-dir worker --factory --reload --port 4101",
+    "build": "pnpm --filter @vps/shared build && pnpm --filter @vps/server build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test && pnpm test:worker",
+    "test:worker": "python -m pytest -q worker/tests",
+    "test:all": "pnpm typecheck && pnpm test"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3"
+  }
+}

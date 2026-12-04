@@ -1,0 +1,138 @@
+"""生成契约（Pydantic 源），对齐 shared/src/ports/generation.ts 的 Zod 镜像。
+
+wire 格式用 camelCase（与 Zod 一致），Python 内部用 snake_case；通过 alias 双向映射。
+"""
+
+from __future__ import annotations
+
+from enum import Enum
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class StrictModel(BaseModel):
+    # alias 让线上 JSON 与 TS Zod 字段名一致；populate_by_name 允许内部 snake_case 构造
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+        serialize_by_alias=True,
+        use_enum_values=True,
+    )
+
+
+class Capabilities(StrictModel):
+    supports_ref_images: bool = Field(alias="supportsRefImages")
+    max_ref_images: int | None = Field(default=None, alias="maxRefImages")
+    supports_first_last_frame: bool | None = Field(default=None, alias="supportsFirstLastFrame")
+    supports_image_to_video: bool = Field(alias="supportsImageToVideo")
+    max_duration_sec: float | None = Field(default=None, alias="maxDurationSec")
+    native_audio: bool | None = Field(default=None, alias="nativeAudio")
+    supports_audio_input: bool | None = Field(default=None, alias="supportsAudioInput")
+    supports_voice_cloning: bool | None = Field(default=None, alias="supportsVoiceCloning")
+
+
+class Pricing(StrictModel):
+    cost_per_image: float | None = Field(default=None, alias="costPerImage")
+    cost_per_second: float | None = Field(default=None, alias="costPerSecond")
+    cost_per_1k_chars: float | None = Field(default=None, alias="costPer1kChars")
+    currency: str
+
+
+class ProtocolMode(str, Enum):
+    builtin = "builtin"
+    custom = "custom"
+
+
+class AuthScheme(str, Enum):
+    bearer = "bearer"
+    header = "header"
+    none = "none"
+
+
+class ProtocolDescriptor(StrictModel):
+    id: str
+    name: str
+    mode: ProtocolMode
+    base_url: str = Field(alias="baseUrl")
+    auth_scheme: AuthScheme = Field(alias="authScheme")
+    request_mapping: dict[str, Any] = Field(alias="requestMapping")
+    response_mapping: dict[str, Any] = Field(alias="responseMapping")
+    capabilities: Capabilities
+    pricing: Pricing | None = None
+
+
+class ImageGenerationRequest(StrictModel):
+    prompt: str
+    negative_prompt: str | None = Field(default=None, alias="negativePrompt")
+    ref_images: list[str] = Field(default_factory=list, alias="refImages")
+    aspect_ratio: str = Field(alias="aspectRatio")
+    size: str | None = None
+    idem_key: str = Field(alias="idemKey")
+
+
+class VideoGenerationRequest(StrictModel):
+    prompt: str
+    negative_prompt: str | None = Field(default=None, alias="negativePrompt")
+    keyframe_url: str | None = Field(default=None, alias="keyframeUrl")
+    first_frame_url: str | None = Field(default=None, alias="firstFrameUrl")
+    last_frame_url: str | None = Field(default=None, alias="lastFrameUrl")
+    ref_images: list[str] = Field(default_factory=list, alias="refImages")
+    aspect_ratio: str = Field(alias="aspectRatio")
+    duration_sec: float = Field(gt=0, alias="durationSec")
+    mute_generated_audio: bool = Field(default=True, alias="muteGeneratedAudio")
+    idem_key: str = Field(alias="idemKey")
+
+
+class TTSRequest(StrictModel):
+    text: str
+    voice_id: str = Field(alias="voiceId")
+    speed: float | None = None
+    emotion: str | None = None
+    language: str | None = None
+    authorized_for_cloning: bool | None = Field(default=None, alias="authorizedForCloning")
+    idem_key: str = Field(alias="idemKey")
+
+
+class JobStatus(str, Enum):
+    pending = "pending"
+    running = "running"
+    done = "done"
+    failed = "failed"
+    cancelled = "cancelled"
+
+
+class GenerationJob(BaseModel):
+    model_config = ConfigDict(serialize_by_alias=True)
+
+    job_id: str = Field(alias="jobId")
+    status: JobStatus
+    result_url: str | None = Field(alias="resultUrl")
+    error: str | None
+    estimated_cost: float = Field(alias="estimatedCost")
+    actual_cost: float | None = Field(alias="actualCost")
+
+
+class CostEstimate(BaseModel):
+    amount: float
+    currency: str
+
+
+class LayoutPanel(StrictModel):
+    image_url: str = Field(alias="imageUrl")
+    shape: str  # rect | tall | wide | circle
+    bubble_text: list[str] | None = Field(default=None, alias="bubbleText")
+    bubble_position: dict[str, float] | None = Field(default=None, alias="bubblePosition")
+
+
+class LayoutRequest(StrictModel):
+    panels: list[LayoutPanel]
+    page_size: str = Field(alias="pageSize")  # a4 | webtoon
+    reading_direction: str = Field(alias="readingDirection")  # ltr | rtl | vertical
+    format: str  # png | pdf
+    idem_key: str = Field(alias="idemKey")
+
+
+class LayoutResult(BaseModel):
+    output_url: str = Field(alias="outputUrl")
+    format: str
