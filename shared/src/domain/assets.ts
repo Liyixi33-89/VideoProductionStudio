@@ -44,3 +44,27 @@ export const RenderJobSchema = z.object({
 });
 
 export type RenderJob = z.infer<typeof RenderJobSchema>;
+
+// ---------- 角色视觉资产（身份板 / 三视图 / 表情表） ----------
+
+export const CharacterAssetKindSchema = z.enum([
+  'identity_board',
+  'three_view',
+  'expression_sheet',
+]);
+
+export const CharacterAssetSchema = z.object({
+  id: z.string(),
+  characterId: z.string(),
+  seriesId: z.string().nullable().optional(),
+  kind: CharacterAssetKindSchema,
+  version: z.number().int().positive(),
+  prompt: z.string(),
+  refImages: z.array(z.string()),
+  imageUrl: z.string().nullable(),
+  supersededById: z.string().nullable(),
+  createdAt: z.string(),
+});
+
+export type CharacterAssetKind = z.infer<typeof CharacterAssetKindSchema>;
+export type CharacterAsset = z.infer<typeof CharacterAssetSchema>;

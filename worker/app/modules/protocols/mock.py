@@ -158,15 +158,21 @@ async def compose_layout(req: LayoutRequest) -> LayoutResult:
     mock 阶段先声明「哪些特效被消费」，让契约与链路可验证。
     """
     applied: list[str] = []
+    text_boxes: list[str] = []
     for panel in req.panels:
         for effect in panel.effects:
             kind = getattr(effect.kind, "value", effect.kind)
             if kind not in applied:
                 applied.append(kind)
+        if panel.text_box_kind is not None:
+            box_kind = getattr(panel.text_box_kind, "value", panel.text_box_kind)
+            if box_kind not in text_boxes:
+                text_boxes.append(box_kind)
     return LayoutResult(
         outputUrl=f"mock://layout/{req.idem_key}.{req.format}",
         format=req.format,
         effectsApplied=applied,
+        textBoxesApplied=text_boxes,
     )
 
 

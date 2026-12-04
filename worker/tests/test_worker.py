@@ -1593,3 +1593,148 @@ async def test_p2_manga_controlnet_generation_degrade_and_compose(tmp_path):
     assert result["effectsApplied"] == ["speed_lines", "sfx_sticker"]
 
     await dispose_engine()
+
+
+# ---------- 缺口补齐：定妆照/三视图 + 字幕条/旁白矩形框 ----------
+
+
+@pytest.mark.asyncio
+async def test_character_reference_assets_generated_and_reused(tmp_path):
+    """定妆照/三视图：生成、版本化、不污染快照，且被关键帧与画格消费。"""
+    from app.db import init_engine, init_schema, dispose_engine
+    from app.config import Settings
+    from app.modules.spec.service import approve_spec, commit_spec, get_spec
+    from app.modules.character.service import (
+        CharacterAssetError,
+        generate_reference_asset,
+        list_reference_assets,
+    )
+    from app.modules.keyframe.service import generate_keyframes
+    from app.modules.manga.service import generate_panels
+
+    settings = Settings(database_url=f"sqlite+aiosqlite:///{tmp_path / 'assets.db'}")
+    init_engine(settings)
+    await init_schema()
+
+    from app.models import VideoProject
+    async with get_session() as session:
+        session.add(VideoProject(id="p1", source_text="", status="DRAFTING", created_at="t", updated_at="t"))
+        await session.commit()
+
+    character = {"id": "c1", "name": "阿星", "description": "主角", "appearance": "黑发蓝瞳",
+                 "costume": "白衬衫", "referenceImageUrl": None}
+    bible = {"id": "b1", "projectId": "p1", "version": 1, "logline": "x", "genre": "drama",
+             "style": "anime-clean", "characters": [character], "locations": [], "constraints": []}
+    shot_list = {"id": "sl1", "projectId": "p1", "bibleVersionId": "b1", "version": 1,
+                 "shots": [{"id": "s1", "order": 0, "durationSec": 4.0, "characterIds": ["c1"],
+                            "visualPrompt": "特写", "motionPrompt": ""}]}
+    spec = await commit_spec("p1", "drama", bible, shot_list=shot_list)
+    await approve_spec(spec.id)
+
+    v1 = await generate_reference_asset(spec.id, "c1", "three_view")
+    assert v1["version"] == 1 and v1["imageUrl"]
+    assert "角色三视图" in v1["prompt"] and "黑发蓝瞳" in v1["prompt"]
+    assert "anime style" in v1["prompt"]  # 画风前缀统一注入
+
+    v2 = await generate_reference_asset(spec.id, "c1", "three_view")
+    assert v2["version"] == 2
+    active = await list_reference_assets("c1")
+    assert [a["version"] for a in active if a["kind"] == "three_view"] == [2]
+
+    await generate_reference_asset(spec.id, "c1", "identity_board")
+    active = await list_reference_assets("c1")
+    assert {a["kind"] for a in active} == {"three_view", "identity_board"}
+
+    with pytest.raises(CharacterAssetError):
+        await generate_reference_asset(spec.id, "c1", "not-a-kind")
+
+    # 已提交的规格快照未被改写（ADR-2）
+    snapshot = await get_spec(spec.id)
+    assert snapshot["storyBible"]["characters"][0]["referenceImageUrl"] is None
+
+    # 关键帧用真实图片 URL 做锚点，而不是把角色 id 当图片 URL
+    kfs = await generate_keyframes(spec.id)
+    urls = {a["imageUrl"] for a in active}
+    assert urls.issubset(set(kfs[0]["refImages"]))
+
+    # 动漫画格同样复用角色资产
+    manga_bible = {"id": "b2", "projectId": "p1", "version": 2, "logline": "x", "genre": "manga",
+                   "style": "anime-clean", "characters": [character], "locations": [], "constraints": []}
+    panel_script = {
+        "id": "ps1", "projectId": "p1", "bibleVersionId": "b2", "version": 1,
+        "readingDirection": "ltr", "pageSize": "a4",
+        "pages": [{"id": "pg1", "projectId": "p1", "index": 0,
+                   "panels": [{"id": "mp1", "order": 0, "shape": "rect",
+                               "visualPrompt": "特写", "bubbleText": [], "characterIds": ["c1"]}],
+                   "layoutSpec": {}}],
+    }
+    manga_spec = await commit_spec("p1", "manga", manga_bible, panel_script=panel_script)
+    await approve_spec(manga_spec.id)
+    panels = await generate_panels(manga_spec.id)
+    assert urls.issubset(set(panels[0]["refImages"]))
+
+    await dispose_engine()
+
+
+def test_text_box_kind_contract():
+    """字幕条/旁白矩形框契约：bubbleType 与 textBoxKind 双字段且严格枚举。"""
+    from app.contracts.protocols import LayoutPanel, TextBoxKind
+
+    panel = LayoutPanel.model_validate({
+        "imageUrl": "img://1", "shape": "rect", "bubbleType": "narration",
+        "textBoxKind": "subtitle_bar", "bubbleText": ["旁白"],
+    })
+    dumped = panel.model_dump(by_alias=True)
+    assert dumped["bubbleType"] == "narration"
+    assert dumped["textBoxKind"] == TextBoxKind.subtitle_bar.value
+
+    with pytest.raises(Exception):
+        LayoutPanel.model_validate({"imageUrl": "i", "shape": "rect", "textBoxKind": "bogus"})
+
+
+@pytest.mark.asyncio
+async def test_text_box_kinds_reach_layout(tmp_path):
+    """字幕条/旁白矩形框：bubbleType 映射成文本框类型并送到排版层。"""
+    from app.db import init_engine, init_schema, dispose_engine
+    from app.config import Settings
+    from app.modules.spec.service import approve_spec, commit_spec
+    from app.modules.manga.service import approve_panel, compose_pages, generate_panels
+
+    settings = Settings(database_url=f"sqlite+aiosqlite:///{tmp_path / 'textboxes.db'}")
+    init_engine(settings)
+    await init_schema()
+
+    from app.models import VideoProject
+    async with get_session() as session:
+        session.add(VideoProject(id="p1", source_text="", status="DRAFTING", created_at="t", updated_at="t"))
+        await session.commit()
+
+    bible = {"id": "b1", "projectId": "p1", "version": 1, "logline": "x", "genre": "manga",
+             "style": "s", "characters": [], "locations": [], "constraints": []}
+    panels = [
+        {"id": "mp1", "order": 0, "shape": "rect", "visualPrompt": "a", "bubbleText": ["对白"],
+         "bubbleType": "dialogue"},
+        {"id": "mp2", "order": 1, "shape": "tall", "visualPrompt": "b", "bubbleText": ["旁白"],
+         "bubbleType": "narration"},
+        {"id": "mp3", "order": 2, "shape": "wide", "visualPrompt": "c", "bubbleText": ["轰"],
+         "bubbleType": "sfx"},
+        {"id": "mp4", "order": 3, "shape": "rect", "visualPrompt": "d", "bubbleText": ["字幕"],
+         "bubbleType": "narration", "layoutHint": {"textBoxKind": "subtitle_bar"}},
+    ]
+    panel_script = {"id": "ps1", "projectId": "p1", "bibleVersionId": "b1", "version": 1,
+                    "readingDirection": "ltr", "pageSize": "a4",
+                    "pages": [{"id": "pg1", "projectId": "p1", "index": 0,
+                               "panels": panels, "layoutSpec": {}}]}
+    spec = await commit_spec("p1", "manga", bible, panel_script=panel_script)
+    await approve_spec(spec.id)
+
+    views = await generate_panels(spec.id)
+    for view in views:
+        await approve_panel(view["id"])
+
+    result = await compose_pages(spec.id, format="png")
+    assert result["textBoxesApplied"] == [
+        "dialogue_bubble", "narration_box", "sfx_sticker", "subtitle_bar",
+    ]
+
+    await dispose_engine()

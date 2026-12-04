@@ -231,6 +231,31 @@ class RenderJob(Base):
     created_at: Mapped[str] = mapped_column(String)
 
 
+class CharacterAsset(Base):
+    """角色视觉资产：身份板 / 三视图 / 表情表（跨格、跨集复用的锚点）。
+
+    版本化沿用「新建 + 旧记录标 superseded」；不修改已提交的 SpecVersion 快照。
+    """
+
+    __tablename__ = "character_assets"
+    __table_args__ = (
+        UniqueConstraint("character_id", "kind", "version", name="uq_character_asset_version"),
+    )
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    character_id: Mapped[str] = mapped_column(String)
+    series_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    kind: Mapped[str] = mapped_column(String)  # identity_board | three_view | expression_sheet
+    version: Mapped[int] = mapped_column(Integer)
+    prompt: Mapped[str] = mapped_column(Text)
+    ref_images: Mapped[list] = mapped_column(JSON, default=list)
+    image_url: Mapped[str | None] = mapped_column(String, nullable=True)
+    protocol_id: Mapped[str] = mapped_column(String)
+    model_id: Mapped[str] = mapped_column(String)
+    superseded_by_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[str] = mapped_column(String)
+
+
 class GenerationJob(Base):
     """M0 mock 作业记录：submit 幂等键落库，poll 推进状态。"""
 

@@ -173,11 +173,22 @@ class VisualEffect(StrictModel):
     position: dict[str, float] | None = None
 
 
+class TextBoxKind(str, Enum):
+    """排版文本框类型：区分对白气泡、旁白矩形框、字幕条与拟声字贴纸。"""
+
+    dialogue_bubble = "dialogue_bubble"
+    narration_box = "narration_box"
+    subtitle_bar = "subtitle_bar"
+    sfx_sticker = "sfx_sticker"
+
+
 class LayoutPanel(StrictModel):
     image_url: str = Field(alias="imageUrl")
     shape: str  # rect | tall | wide | circle
     bubble_text: list[str] | None = Field(default=None, alias="bubbleText")
     bubble_position: dict[str, float] | None = Field(default=None, alias="bubblePosition")
+    bubble_type: str | None = Field(default=None, alias="bubbleType")
+    text_box_kind: TextBoxKind | None = Field(default=None, alias="textBoxKind")
     effects: list[VisualEffect] = Field(default_factory=list)
 
 
@@ -193,3 +204,4 @@ class LayoutResult(BaseModel):
     output_url: str = Field(alias="outputUrl")
     format: str
     effects_applied: list[str] = Field(default_factory=list, alias="effectsApplied")
+    text_boxes_applied: list[str] = Field(default_factory=list, alias="textBoxesApplied")

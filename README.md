@@ -33,7 +33,8 @@
 - [x] M2–M4：关键帧/逐格生成、逐镜/逐格强制审批、图生视频编排、SRT + TTS 旁白、气泡排版导出
 - [x] 横切：系列/剧集层级、智能分镜结构化字段、消耗账本、WorkflowRun 状态机与显式恢复、画风预设、故障转移链
 - [x] P2：ControlNet 草图/骨架/深度控制 + 排版视觉特效（集中线/速度线/拟声字贴纸）
-- [x] `pytest` 51 项通过 + 全仓 `tsc --noEmit` 通过
+- [x] §2 遗留：角色定妆照/三视图生成链路（`CharacterAsset`）+ 字幕条/旁白矩形框的排版区分
+- [x] `pytest` 54 项通过 + 全仓 `tsc --noEmit` 通过
 - [ ] 真实 provider / ffmpeg 合成 / Pillow 排版接入（当前为 mock）
 - [ ] TS 网关补齐业务路由代理（当前仅 health / protocols / mock）
 

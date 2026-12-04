@@ -18,6 +18,7 @@ from sqlalchemy import select
 
 from ...db import get_session
 from ...models import Keyframe, KeyframeApproval, SpecVersion
+from ..character.service import resolve_reference_images
 from ..protocols.mock import mock_image_port
 
 
@@ -91,11 +92,15 @@ async def generate_keyframes(spec_id: str) -> list[dict]:
             if not shot_id:
                 continue
             prompt = _build_prompt(story_bible, shot)
+            # 锚点 = StoryBible referenceImageUrl + 已生成的身份板/三视图（跨镜一致）
+            ref_images = await resolve_reference_images(
+                session, shot.get("characterIds") or [], story_bible
+            )
 
             # 提交 + 轮询到完成（mock：第二次 poll 即 done）
             idem_key = f"{spec_id}:{shot_id}:v1"
             job = await mock_image_port.submit(
-                _image_request(prompt, shot, idem_key)
+                _image_request(prompt, ref_images, idem_key)
             )
             await mock_image_port.poll(job.job_id)
             job = await mock_image_port.poll(job.job_id)
@@ -107,7 +112,7 @@ async def generate_keyframes(spec_id: str) -> list[dict]:
                 shot_id=shot_id,
                 version=1,
                 prompt=prompt,
-                ref_images=shot.get("characterIds") or [],
+                ref_images=ref_images,
                 url=job.result_url,
                 protocol_id="mock",
                 model_id="mock",
@@ -142,10 +147,10 @@ async def regenerate_keyframe(keyframe_id: str) -> dict:
         if next_version > 3:
             raise KeyframeError(f"shot '{old.shot_id}' exceeds max redraw (3)")
 
-        # 用原提示词重新生成（重绘同 prompt；后续可扩展局部修改）
+        # 用原提示词与已解析的锚点重新生成（重绘同 prompt；后续可扩展局部修改）
         idem_key = f"{keyframe_id}:v{next_version}"
         job = await mock_image_port.submit(
-            _image_request(old.prompt, {"characterIds": old.ref_images}, idem_key)
+            _image_request(old.prompt, list(old.ref_images or []), idem_key)
         )
         await mock_image_port.poll(job.job_id)
         job = await mock_image_port.poll(job.job_id)
@@ -227,13 +232,13 @@ async def get_keyframe(keyframe_id: str) -> dict | None:
         return _keyframe_to_view(row) if row is not None else None
 
 
-def _image_request(prompt: str, shot: dict, idem_key: str) -> object:
+def _image_request(prompt: str, ref_images: list[str], idem_key: str) -> object:
     """构造 ImageGenerationRequest（mock 需要 idemKey/prompt/refImages/aspectRatio）。"""
     from ...contracts.protocols import ImageGenerationRequest
 
     return ImageGenerationRequest(
         prompt=prompt,
-        refImages=shot.get("characterIds") or [],
+        refImages=ref_images,
         aspectRatio="16:9",
         idemKey=idem_key,
     )
@@ -245,6 +250,7 @@ def _keyframe_to_view(row: Keyframe) -> dict:
         "shotId": row.shot_id,
         "version": row.version,
         "prompt": row.prompt,
+        "refImages": list(row.ref_images or []),
         "url": row.url,
         "qcResult": row.qc_result,
         "approvedAt": row.approved_at,

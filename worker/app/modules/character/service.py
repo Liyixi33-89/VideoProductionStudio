@@ -1,0 +1,213 @@
+"""角色视觉资产服务：身份板 / 三视图 / 表情表的生成、版本与复用。
+
+设计要点（对应 docs/static-manga-gap.md §2.2）：
+- Character 定义在 SpecVersion.story_bible_json 内，快照不可变（ADR-2）；
+  生成结果不回写快照，而是落 CharacterAsset 表供各生成节点消费。
+- 两条产线统一通过 resolve_reference_images() 取锚点，保证跨格/跨集一致性。
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+from sqlalchemy import select
+
+from ...contracts.protocols import ImageGenerationRequest
+from ...db import get_session
+from ...models import CharacterAsset, SpecVersion
+from ..protocols.mock import mock_image_port
+from ..style.presets import prompt_prefix_for
+
+
+class CharacterAssetError(ValueError):
+    """角色资产生成失败：规格/角色不存在、kind 非法或生成失败。"""
+
+
+ASSET_KINDS = ("identity_board", "three_view", "expression_sheet")
+
+_KIND_PROMPTS = {
+    "identity_board": (
+        "角色身份板：同一角色的全身正面/侧面/背面、头部特写、表情研究与服装细节；"
+        "所有视角保持相同面部比例、发型、服装与配色；无裁切身体、无堆叠人物"
+    ),
+    "three_view": (
+        "角色三视图：正面、侧面、背面并列；统一面部比例、发型、服装、配色与光照，全身入镜"
+    ),
+    "expression_sheet": (
+        "角色表情表：同一角色的中性、喜悦、愤怒、惊讶、悲伤等表情；面部特征保持一致"
+    ),
+}
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _build_prompt(character: dict, kind: str, style: str | None) -> str:
+    """提示词 = 画风前缀 + 角色不变项（appearance/costume）+ 资产类型约束。"""
+    parts: list[str] = []
+    if style:
+        prefix = prompt_prefix_for(style)
+        if prefix:
+            parts.append(prefix)
+        parts.append(style)
+    parts.append(
+        f"角色「{character.get('name', '')}」："
+        f"{character.get('appearance', '')}，{character.get('costume', '')}"
+    )
+    parts.append(_KIND_PROMPTS[kind])
+    return "，".join(p for p in parts if p)
+
+
+async def _active_assets(
+    session,
+    character_id: str,
+    kind: str | None = None,
+) -> list[CharacterAsset]:
+    query = select(CharacterAsset).where(
+        CharacterAsset.character_id == character_id,
+        CharacterAsset.superseded_by_id.is_(None),
+    )
+    if kind is not None:
+        query = query.where(CharacterAsset.kind == kind)
+    rows = (
+        await session.execute(query.order_by(CharacterAsset.version.desc()))
+    ).scalars().all()
+    return list(rows)
+
+
+async def generate_reference_asset(
+    spec_id: str,
+    character_id: str,
+    kind: str,
+    style: str | None = None,
+) -> dict:
+    """为规格中的某个角色生成一份视觉资产（新版本），旧版本标 superseded。
+
+    不修改 SpecVersion 快照；生成结果通过 resolve_reference_images() 被下游消费。
+    """
+    if kind not in ASSET_KINDS:
+        raise CharacterAssetError(f"unknown asset kind '{kind}'")
+
+    async with get_session() as session:
+        spec = await session.get(SpecVersion, spec_id)
+        if spec is None:
+            raise CharacterAssetError(f"spec '{spec_id}' not found")
+        bible = spec.story_bible_json or {}
+        characters = bible.get("characters") or []
+        character = next((c for c in characters if c.get("id") == character_id), None)
+        if character is None:
+            raise CharacterAssetError(f"character '{character_id}' not found in spec '{spec_id}'")
+
+        effective_style = style or bible.get("style")
+        previous_same_kind = await _active_assets(session, character_id, kind)
+        all_active = await _active_assets(session, character_id)
+        versions = (
+            await session.execute(
+                select(CharacterAsset.version).where(
+                    CharacterAsset.character_id == character_id,
+                    CharacterAsset.kind == kind,
+                )
+            )
+        ).scalars().all()
+        next_version = max(versions, default=0) + 1
+
+        asset_id = f"{character_id}:{kind}:v{next_version}"
+        prompt = _build_prompt(character, kind, effective_style)
+        ref_images = [row.image_url for row in all_active if row.image_url]
+        idem_key = f"{spec_id}:{character_id}:{kind}:v{next_version}"
+        req = ImageGenerationRequest(
+            prompt=prompt,
+            refImages=ref_images,
+            aspectRatio="16:9",
+            idemKey=idem_key,
+        )
+        job = await mock_image_port.submit(req)
+        await mock_image_port.poll(job.job_id)
+        job = await mock_image_port.poll(job.job_id)
+        if job.status.value != "done":
+            raise CharacterAssetError(f"character asset generation failed: {job.status.value}")
+
+        for old in previous_same_kind:
+            old.superseded_by_id = asset_id
+
+        row = CharacterAsset(
+            id=asset_id,
+            character_id=character_id,
+            series_id=bible.get("seriesId"),
+            kind=kind,
+            version=next_version,
+            prompt=prompt,
+            ref_images=ref_images,
+            image_url=job.result_url,
+            protocol_id="mock",
+            model_id="mock",
+            superseded_by_id=None,
+            created_at=_now(),
+        )
+        session.add(row)
+        await session.commit()
+        return _asset_to_view(row)
+
+
+async def list_reference_assets(character_id: str) -> list[dict]:
+    """列出某角色当前有效的视觉资产（不含被 superseded 的旧版本）。"""
+    async with get_session() as session:
+        rows = await _active_assets(session, character_id)
+        return [_asset_to_view(row) for row in rows]
+
+
+async def resolve_reference_images(
+    session,
+    character_ids: list[str],
+    story_bible: dict | None = None,
+) -> list[str]:
+    """解析角色锚点图：StoryBible 里的 referenceImageUrl + 已生成的 CharacterAsset。
+
+    去重保序；调用方传入的 character_ids 决定范围（动漫画格未指定时用全体角色）。
+    """
+    result: list[str] = []
+    seen: set[str] = set()
+
+    if story_bible:
+        by_id = {c.get("id"): c for c in (story_bible.get("characters") or [])}
+        for cid in character_ids:
+            character = by_id.get(cid)
+            url = character.get("referenceImageUrl") if character else None
+            if url and url not in seen:
+                seen.add(url)
+                result.append(url)
+
+    if character_ids:
+        rows = (
+            await session.execute(
+                select(CharacterAsset)
+                .where(
+                    CharacterAsset.character_id.in_(character_ids),
+                    CharacterAsset.superseded_by_id.is_(None),
+                    CharacterAsset.image_url.is_not(None),
+                )
+                .order_by(CharacterAsset.version.desc())
+            )
+        ).scalars().all()
+        for row in rows:
+            if row.image_url and row.image_url not in seen:
+                seen.add(row.image_url)
+                result.append(row.image_url)
+
+    return result
+
+
+def _asset_to_view(row: CharacterAsset) -> dict:
+    return {
+        "id": row.id,
+        "characterId": row.character_id,
+        "seriesId": row.series_id,
+        "kind": row.kind,
+        "version": row.version,
+        "prompt": row.prompt,
+        "refImages": list(row.ref_images or []),
+        "imageUrl": row.image_url,
+        "supersededById": row.superseded_by_id,
+        "createdAt": row.created_at,
+    }

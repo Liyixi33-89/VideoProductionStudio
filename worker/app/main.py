@@ -75,6 +75,11 @@ from .modules.credential.service import (
     list_credentials,
     save_credential,
 )
+from .modules.character.service import (
+    CharacterAssetError,
+    generate_reference_asset,
+    list_reference_assets,
+)
 
 
 @asynccontextmanager
@@ -102,6 +107,39 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/styles")
     async def list_styles() -> dict[str, object]:
         return {"items": [s.model_dump(mode="json", by_alias=True) for s in list_builtin_styles()]}
+
+    # ---------- 角色视觉资产（定妆照 / 三视图 / 表情表） ----------
+
+    @app.post("/specs/{spec_id}/characters/{character_id}/reference-assets", status_code=201)
+    async def generate_reference_asset_endpoint(
+        spec_id: str,
+        character_id: str,
+        request: Request,
+    ) -> Response:
+        """生成角色视觉资产（不修改不可变规格快照，结果落 CharacterAsset）。"""
+        try:
+            try:
+                payload = await request.json()
+                if not isinstance(payload, dict):
+                    payload = {}
+            except Exception:  # noqa: BLE001 - 空 body 默认生成身份板
+                payload = {}
+            view = await generate_reference_asset(
+                spec_id,
+                character_id,
+                payload.get("kind", "identity_board"),
+                payload.get("style"),
+            )
+        except CharacterAssetError as exc:
+            return JSONResponse(
+                status_code=409,
+                content={"error": "CHARACTER_ASSET_ERROR", "details": str(exc)},
+            )
+        return JSONResponse(status_code=201, content=view)
+
+    @app.get("/characters/{character_id}/reference-assets")
+    async def list_reference_assets_endpoint(character_id: str) -> dict[str, object]:
+        return {"items": await list_reference_assets(character_id)}
 
     @app.post("/projects/{project_id}/generate-spec", status_code=200)
     async def generate_spec_endpoint(project_id: str, request: Request) -> Response:

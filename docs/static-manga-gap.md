@@ -1,7 +1,7 @@
 # 静态连贯动漫能力核对与差距
 
 > 日期：2026-12-04
-> 状态：**实现状态快照**（P0 三项 + P1 三项 + P2 两项均已修，2026-12-04）
+> 状态：**实现状态快照**（P0 三项 + P1 三项 + P2 两项 + §2 遗留两项均已修，2026-12-04）
 > 关联：`prd.md` FR-10A / FR-12 / FR-13、`architecture.md` ADR-7 / ADR-9、`research/generation-technical-notes.md`
 > 真源说明：功能定义以 `prd.md` 为准，架构以 `architecture.md` 为准；**本文只记录"文档承诺 vs 代码实现"的核对结果**，不修改需求范围。
 > 核对方法：逐项读 worker/client/server 源码取证，标注文件与行号；"✅"表示代码可运行路径已具备，"⚠️"表示有骨架但未接入，"❌"表示代码零实现。
@@ -113,11 +113,15 @@
 | P1 | 页漫智能分格 | ✅ 已修 | `auto_layout()` 按 shape/order 生成错落布局（页漫双列 / 条漫单列），写入 `MangaPage.layoutSpec`，显式 layoutSpec 优先 |
 | P2 | 集中线 / 速度线 / 拟声字贴纸 | ✅ 已修 | `VisualEffect` 契约（kind/intensity/text/position）+ `MangaPanel.effects` 落库；`compose_pages` 送入 `LayoutPanel.effects`；`compose_layout` 回显 `effectsApplied` |
 | P2 | ControlNet 草图 / 骨架控制 | ✅ 已修 | `Capabilities.supportsControlnet` + `ImageControl`（sketch/pose/depth）+ `ImageGenerationRequest.control` / `MangaPanel.control` 双端同步；生成与重绘按能力注入或降级记 `degradeReason` |
+| §2 遗留 | 定妆照与三视图生成 | ✅ 已修 | `CharacterAsset` 表（身份板/三视图/表情表，版本化）+ `POST /specs/{id}/characters/{cid}/reference-assets`；`resolve_reference_images()` 供关键帧与画格统一消费，不改写不可变快照 |
+| §2 遗留 | 字幕条 / 旁白矩形框 | ✅ 已修 | `bubbleType` → `textBoxKind`（dialogue_bubble / narration_box / subtitle_bar / sfx_sticker）送入 `LayoutPanel`；`layoutHint.textBoxKind` 可显式覆盖；排版回显 `textBoxesApplied` |
 
-### P2 修复说明
+### 后续补齐说明
 
 - **视觉特效**：Pydantic `VisualEffect`（`concentration_lines` / `speed_lines` / `sfx_sticker`）与 TS Zod `VisualEffectSchema` 双端对齐；`MangaPanel.effects` 随规格快照落库，排版时按已确认画格收集并传给 `LayoutPort`。mock 排版层按 kind 去重保序回显 `effectsApplied`，真实绘制实现替换 mock 时契约不变。
 - **ControlNet**：`sketch` / `pose` / `depth` 三种控制模式与强度参数进入图片生成请求；能力来源为 `ProtocolRegistry` 的 `supportsControlnet`（未指定 `protocolId` 时以 mock 图像端口声明为准）。协议不支持时忽略控制参数、整图重绘并记录 `degradeReason`，与 Inpaint 降级策略一致。
+- **角色视觉资产**：`Character` 定义在规格快照内且不可变，生成结果落独立的 `CharacterAsset` 表（同类新版本标旧版 `supersededById`）。关键帧与动漫画格都通过 `resolve_reference_images()` 取 `StoryBible.referenceImageUrl` + 最新资产 URL，修复了原先关键帧把角色 id 当 `refImages` 的问题。
+- **文本框类型**：对白气泡 / 旁白矩形框 / 字幕条 / 拟声字贴纸以 `textBoxKind` 显式区分，默认由 `bubbleType` 映射，`layoutHint.textBoxKind` 可覆盖；仍属 mock 排版，真实绘制待 Pillow 排版层接入。
 
 ---
 
@@ -130,6 +134,8 @@
 | D3 | Pydantic `MangaPanel` 与 TS Zod `MangaPanelSchema` 同时具备 `shotSize` / `bubbleType`；`pnpm typecheck` + `pytest` 通过；既有测试不回归 |
 | P2 视觉特效 | `MangaPanel.effects` / `LayoutPanel.effects` / `LayoutResult.effectsApplied` 双端契约齐备；`compose_pages` → `compose_layout` 链路回显实际应用的特效；新增 pytest 断言 |
 | P2 ControlNet | `ImageControl.mode` 非法枚举被拒；支持协议的画格请求携带 `control` 且提示词注入控制参考，不支持协议的画格记 `degradeReason`；新增 pytest 断言 |
+| 定妆照/三视图 | 生成结果版本化且旧版被 superseded；规格快照不被改写；关键帧与画格的 `refImages` 含资产 URL；非法 kind 被拒 |
+| 字幕条/旁白框 | `bubbleType`/`textBoxKind` 双端契约齐备且非法枚举被拒；`compose_pages` 回显四种文本框类型；新增 pytest 断言 |
 
 ---
 
@@ -137,4 +143,4 @@
 
 - `gap-analysis.md` 已于 2026-12-04 归档、不再更新；本文是其后新增的**实现状态核对**，不替代它。
 - `architecture.md` 仍是架构唯一真源；本文只暴露"代码未兑现文档"的具体位置。
-- P0 三项、P1 三项与 P2 两项均已于 2026-12-04 修复（**51 项 pytest + 全仓 typecheck 通过**）；§4 总表已无 ❌ 项，本文转为完整实现状态快照。
+- P0 三项、P1 三项、P2 两项与 §2 遗留两项均已于 2026-12-04 修复（**54 项 pytest + 全仓 typecheck 通过**）；§4 总表已无 ❌ 项，本文转为完整实现状态快照。

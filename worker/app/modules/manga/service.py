@@ -22,11 +22,13 @@ from ...contracts.protocols import (
     LayoutPanel,
     LayoutRequest,
     MaskMode,
+    TextBoxKind,
 )
 from ...db import get_session
 from ...models import MangaPage as MangaPageRow
 from ...models import MangaPanel as MangaPanelRow
 from ...models import RenderJob, SpecVersion
+from ..character.service import resolve_reference_images
 from ..protocols.mock import compose_layout, mock_image_port, mock_inpaint_port
 from ..protocols.registry import protocol_registry
 from ..style.presets import prompt_prefix_for
@@ -65,6 +67,27 @@ def _normalize_control(control: dict | None) -> dict | None:
 def _merge_degrade_reasons(*reasons: str | None) -> str | None:
     merged = [r.strip() for r in reasons if r and r.strip()]
     return "; ".join(merged) if merged else None
+
+
+def _text_box_kind(row: MangaPanelRow) -> TextBoxKind | None:
+    """区分对白气泡 / 旁白矩形框 / 字幕条 / 拟声字贴纸。
+
+    bubbleType 映射为默认文本框类型；layoutHint.textBoxKind 可显式覆盖
+    （如旁白格指定字幕条），非法值回退到默认映射。
+    """
+    hint = row.layout_hint or {}
+    explicit = hint.get("textBoxKind")
+    if explicit:
+        try:
+            return TextBoxKind(explicit)
+        except ValueError:
+            pass
+    return {
+        "narration": TextBoxKind.narration_box,
+        "monologue": TextBoxKind.narration_box,
+        "sfx": TextBoxKind.sfx_sticker,
+        "dialogue": TextBoxKind.dialogue_bubble,
+    }.get(row.bubble_type)
 
 
 # ---------- 页漫智能分格（P1） ----------
@@ -178,13 +201,15 @@ def _build_panel_prompt(story_bible: dict, panel: dict, control_supported: bool 
     return "，".join(p for p in parts if p)
 
 
-def _panel_ref_images(story_bible: dict, panel: dict) -> list[str]:
-    """FR-10A.2：本格角色的定妆照（referenceImageUrl）作为锚点参考图。"""
-    char_ids = panel.get("characterIds") or []
-    characters = story_bible.get("characters") or []
-    char_by_id = {c.get("id"): c for c in characters}
-    targets = [char_by_id[cid] for cid in char_ids if cid in char_by_id] if char_ids else characters
-    return [c["referenceImageUrl"] for c in targets if c.get("referenceImageUrl")]
+async def _panel_ref_images(session, story_bible: dict, panel: dict) -> list[str]:
+    """FR-10A.2：本格锚点 = StoryBible 定妆照 + 已生成的身份板/三视图。
+
+    画格未指定 characterIds 时沿用旧行为：以 StoryBible 全体角色为范围。
+    """
+    char_ids = panel.get("characterIds") or [
+        c.get("id") for c in (story_bible.get("characters") or []) if c.get("id")
+    ]
+    return await resolve_reference_images(session, char_ids, story_bible)
 
 
 async def generate_panels(spec_id: str, protocol_id: str | None = None) -> list[dict]:
@@ -240,7 +265,7 @@ async def generate_panels(spec_id: str, protocol_id: str | None = None) -> list[
                     else f"protocol '{protocol_id or 'default'}' does not support ControlNet; control ignored"
                 )
                 prompt = _build_panel_prompt(story_bible, panel, control_supported=supports_control)
-                ref_images = _panel_ref_images(story_bible, panel)
+                ref_images = await _panel_ref_images(session, story_bible, panel)
                 idem_key = f"{spec_id}:{page_id}:{panel_id}:v1"
                 req = _image_request(
                     prompt,
@@ -416,6 +441,8 @@ async def compose_pages(spec_id: str, format: str = "pdf") -> dict:
                         "shape": row.shape,
                         "bubbleText": row.bubble_text,
                         "bubblePosition": layout,
+                        "bubbleType": row.bubble_type,
+                        "textBoxKind": _text_box_kind(row),
                         "effects": row.effects or [],  # P2：视觉特效送入排版层
                     })
 
@@ -453,6 +480,7 @@ async def compose_pages(spec_id: str, format: str = "pdf") -> dict:
             "format": result.format,
             "panelCount": len(approved_panels),
             "effectsApplied": result.effects_applied,  # P2：排版层实际消费的特效
+            "textBoxesApplied": result.text_boxes_applied,  # 实际使用的文本框类型
         }
 
 
