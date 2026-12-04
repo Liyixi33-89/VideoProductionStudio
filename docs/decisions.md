@@ -37,6 +37,9 @@
 | 25 | **局部重绘（Inpainting）P1**：补 `InpaintPort` 与 `capabilities.supportsInpainting/supportsOutpainting`，修补穿帮细节避免整图重抽；不支持时降级整图重绘 | 2026-12-04 | 用户 |
 | 26 | **画风预设库 P2**：内置 `VisualStyle` 预设（日漫/韩漫/国风/3D/赛博/水彩/Q 版），`StoryBible.style` 可引用预设 id，`promptPrefix` 统一注入、`negativePrompt` 作为通用负面词 | 2026-12-04 | 用户 |
 | 27 | **多供应商故障转移 P2**：`ProtocolDescriptor.fallbackProtocolIds` 备用链，主协议失败按序切换并写 `provider.failover` 事件；引用未注册备用即抛错 | 2026-12-04 | 用户 |
+| 28 | **三层能力独立配置**：多模态理解 / 图像生成 / 视频生成是三种能力，各自选 provider 与密钥，可同一家也可不同家；媒体引擎（ffmpeg）独立、不需要 API Key | 2026-12-04 | 用户 |
+| 29 | **视频模型与 ControlNet 均非必选**：图片合成视频只需媒体引擎；只有图生视频/动态镜头才需视频模型；ControlNet 是可选条件控制，模型不支持时忽略并记 `degradeReason` | 2026-12-04 | 用户 |
+| 30 | **FR-12.5 局部视觉/妆造适配**：按「识别 → 决策 → 执行」三段实现，固定特征锁死、剧情正确性优先，执行走 InpaintPort 局部重绘而非整图重抽 | 2026-12-04 | 用户 |
 
 ---
 

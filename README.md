@@ -2,7 +2,7 @@
 
 独立的「对话改剧本 → 内容成片」双产线工作台：AI 生成剧本后，可选择生成**短剧**或**动漫**。开源项目，不运营在线服务、不提供模型套餐；用户自带模型 API Key，系统只做预估与记账。
 
-> 状态：**M0–M4 主链路已实现（生成端口目前是 mock）**。架构真源见 `docs/architecture.md`，实现核对见 `docs/static-manga-gap.md`。
+> 状态：**M0–M4 主链路已实现**，mock 端口为默认回退；配置真实 provider 后图像/视频走真实 API，媒体引擎用随包 FFmpeg 真实合成。架构真源见 `docs/architecture.md`，实现核对见 `docs/static-manga-gap.md`。
 
 ## 双产线
 
@@ -34,8 +34,9 @@
 - [x] 横切：系列/剧集层级、智能分镜结构化字段、消耗账本、WorkflowRun 状态机与显式恢复、画风预设、故障转移链
 - [x] P2：ControlNet 草图/骨架/深度控制 + 排版视觉特效（集中线/速度线/拟声字贴纸）
 - [x] §2 遗留：角色定妆照/三视图生成链路（`CharacterAsset`）+ 字幕条/旁白矩形框的排版区分
-- [x] `pytest` 54 项通过 + 全仓 `tsc --noEmit` 通过
-- [ ] 真实 provider / ffmpeg 合成 / Pillow 排版接入（当前为 mock）
+- [x] `pytest` 78 项通过 + 全仓 `tsc --noEmit` 通过
+- [x] 真实 provider：理解 / 图像 / 视频三层独立配置 + 密钥引用；ControlNet 可选降级
+- [x] FFmpeg 合成：随包 `ffmpeg-static` 二进制 + 真实 MP4 输出；Pillow 排版已接入
 - [ ] TS 网关补齐业务路由代理（当前仅 health / protocols / mock）
 
 ## 快速开始
@@ -74,8 +75,26 @@ curl http://127.0.0.1:4100/mock/jobs/mock:image:demo-1
 
 ```bash
 pnpm test:all        # TS typecheck + worker pytest（uv 环境）
-pnpm test:worker     # 仅 Python worker 测试（11 项）
+pnpm test:worker     # 仅 Python worker 测试
 ```
+
+## 真实模型 / 媒体引擎配置
+
+三类能力独立选择，**不强制同一家供应商，也不强制绑定**（详见 `worker/.env.example`）：
+
+| 角色 | 变量 | 可选 provider |
+|------|------|------|
+| 多模态理解 | `LLM_PROVIDER` / `LLM_API_KEY` / `LLM_MODEL` | `anthropic-compatible`（默认） |
+| 图像生成 / 编辑 / 参考图 / ControlNet | `IMAGE_PROVIDER` / `IMAGE_API_KEY` / `IMAGE_MODEL` | `openai-compatible`、`gemini-compatible`、`sd-webui-local`、`custom-*` |
+| 图生视频 / 文生视频 | `VIDEO_PROVIDER` / `VIDEO_API_KEY` / `VIDEO_MODEL` | `openai-compatible`、`gemini-compatible`、`custom-*` |
+| 媒体处理（无 Key） | `WORKER_FFMPEG_PATH`（留空自动探测） | `node_modules/ffmpeg-static` |
+
+- 不填 provider 时对应端口回退到 mock，开发/测试无需 Key。
+- 密钥只从环境变量注入；`/config/providers` 只显示 `apiKeyRef`（如 `env:IMAGE_API_KEY`），明文不落库、不进日志。
+- 运行期可 `POST /config/providers/select`：`{"role":"image","providerId":"gemini-compatible","apiKeyRef":"env:IMAGE_API_KEY"}`。
+- ControlNet 是可选条件控制：不支持的供应商会忽略控制图并在 `degradeReason` 说明；需要草图/骨架/深度精确控制时选 `sd-webui-local`。
+- 图片合成视频不需要视频模型：`POST /production/plan` 对 `slideshow` 返回 `requiresVideoModel=false`；`POST /media/slideshow` 真实执行 FFmpeg 产出 MP4。
+- `POST /media/stitch` 仅做图片拼接长图，不调用任何 AI API。
 
 ## 仓库结构
 

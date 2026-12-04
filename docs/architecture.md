@@ -96,6 +96,38 @@ StoryBible (vN)  ──注入──>  KeyframeSpec (每镜)  ──锚定──>
 - `capabilities()` 声明能力（是否支持参考图、最大时长、是否支持图生视频），不支持则降级并记录。
 - 供应商字段不得进入 `StoryBible` / `Shot` 等业务模型。
 
+### ADR-11：能力分层配置（理解 / 图像 / 视频独立）+ 媒体引擎
+
+**决策**：多模态理解、图像生成、视频生成是**三个不同层面的能力**，各自独立选择 provider、模型与密钥；媒体处理引擎（FFmpeg）独立配置，不需要 API Key。不把「图片合成视频」当成需要视频模型的能力，也不把 ControlNet 当成图像模型的必备组件。
+
+**理由**：多模态模型能理解图片 ≠ 能把多张图片合成连续视频；图像模型能生成画面 ≠ 天然具备姿态/深度条件控制。把三者拆开，才能按镜头控制成本，并允许用户用同一家或分别接入不同供应商。
+
+**规则**：
+
+| 业务需求 | 是否需要额外 API | 原因 |
+|----------|------------------|------|
+| 多张图片输入大模型分析 | 否 | 多模态模型可直接理解图片 |
+| 图片局部修改、妆造适配 | 视模型能力而定 | 需要图像编辑或图像生成能力 |
+| 多张图片拼接成长图 | 否（FFmpeg/Pillow 即可） | 普通程序完成 |
+| 多张图片合成为动态视频（播放+转场+字幕+配音） | 通常只需媒体引擎 | 视频编码，不是视频生成 |
+| 静态图片生成动态镜头（人物/场景连续运动） | 需要视频生成 API | 图生视频模型 |
+| 多个视频片段合并、转场 | 媒体处理能力即可 | FFmpeg |
+
+- **严格区分两个概念**：「图片合成视频」= 图片排序播放 + 转场 + 字幕 + 配音；「图片生成视频」= 让画面中的人物/场景产生连续运动。二者不是一回事。
+- **三个独立配置中心**：
+  - 大模型 Provider：供应商、API Key 引用、模型名、视觉输入能力（理解剧本/角色/画面/镜头/妆造）。
+  - 图像模型 Provider：生成、局部编辑、参考图一致性、ControlNet。
+  - 视频模型 Provider：图生视频、文生视频、时长、分辨率。
+  - 媒体处理引擎单独配置路径，不需要 API Key。
+- **可选工作流**，不把视频模型设为必选项：
+  - `slideshow`：图片 → 排序 → 转场 → 配音/字幕 → FFmpeg → MP4，**无需视频生成模型**。
+  - `image_to_video`：关键帧 → 图生视频 → 合并 → 字幕/配音。
+  - `hybrid`：静态图合成 + 高潮/打斗/情绪特写等关键镜头动态生成 —— **AI 短剧/动漫长图生产推荐此模式**，兼顾成本与表现力。
+  - 最终输出可为短剧 MP4 / 动漫长图 / 分镜图集。
+- **ControlNet 不是必备组件**：它是条件控制技术（姿态/边缘/深度）。某些图像模型已内置参考图、姿态控制或图像编辑能力，无需额外 ControlNet；需要精确控制时可接专用 provider（如本地 SD WebUI）。供应商未声明 `supportsControlnet` 时忽略控制图并在 `GenerationJob.degradeReason` 说明，不静默丢弃。
+- 同一家供应商可同时提供三层能力，此时直接调用其对应能力即可；架构不强制拆分，也不强制绑定。
+- 密钥只以引用名（如 `env:IMAGE_API_KEY`）进入配置视图，明文仅由环境变量/桌面端注入：`GET /config/providers` 与 `POST /config/providers/select` 永不接收或返回明文。
+
 ### ADR-10：多供应商故障转移（备用协议链）
 
 **决策**：`ProtocolDescriptor` 增加 `fallbackProtocolIds`（有序备用协议 id 列表）。主协议 submit 失败时，按声明顺序逐个尝试备用协议；首个成功即停，全部失败才发 `provider.failover` 事件并终止该作业。
@@ -255,13 +287,17 @@ StoryBible (vN)  ──注入──>  KeyframeSpec (每镜)  ──锚定──>
 | `RenderJob` | `id, projectId, kind(video\|manga), status, outputUrl` | 合成/排版导出任务（短剧 `video` + 动漫 `manga` 合并一个实体） |
 | `MangaPage` | `id, projectId, index, panels[], layoutSpec, status` | 漫画页，含分格布局 JSON |
 | `MangaPanel` | `id, pageId, order, shape, visualPrompt, bubbleText[], imageUrl, approvedAt` | 漫画画格，逐格确认；重绘走「新建 + 旧格标废弃」，不保留多版本 |
+| `CharacterAsset` | `id, characterId, seriesId?, kind(identity_board\|three_view\|expression_sheet), version, prompt, refImages[], imageUrl, protocolId, modelId, supersededById` | 角色身份板/三视图/表情表，跨格跨集复用的视觉锚点；版本化沿用「新建 + 旧记录标废弃」 |
+| `AdaptationPlan` | `id, panelId, specId, version, kind(identify\|decided\|applied\|no_change), planJson, status` | FR-12.5 局部视觉/妆造适配计划：按画格版本化，不改写不可变规格 |
+| `DialogueTranslation` | `id, specId, kind, language, sourceLanguage, shots{}, panels{}, createdAt` | FR-12.5 多语种译文快照（spec + language 唯一），源规格保持不可变 |
+| `ProviderJob` | `jobKey, providerId, externalId?, degradeReason?, createdAt` | 真实 provider 异步作业映射 + 能力降级说明；独立表避免旧库迁移 |
 | `WorkflowRun` | `id, projectId, kind(drama\|manga), specVersionId, status, currentStage, checkpointRef` | 一次产线运行，绑定不可变规格快照 |
 | `WorkflowEvent` | `id, runId, type, payload, idempotencyKey, createdAt` | append-only 事件 |
 | `CostLedger` | `id, runId, projectId, shotId?, kind, estimated, actual, currency, createdAt` | 消耗账本（非计费） |
 | `ModelProtocol` | `id, name, mode(builtin\|custom), baseUrl, authScheme, requestMapping, responseMapping, capabilities, pricing, fallbackProtocolIds[]` | 协议预设或用户自定义；`fallbackProtocolIds` 为故障转移备用链 |
 | `UserCredential` | `id, protocolId, apiKeyRef, modelId, createdAt` | 用户自带 Key 的引用（加密存储，不明文落库） |
 
-> **实现状态**：M0 已在 Python `models.py` 落库的表为 `VideoProject / WorkflowRun / WorkflowEvent / CostLedger / ModelProtocol / UserCredential / SpecVersion / Keyframe / VideoClip / MangaPage / MangaPanel / GenerationJob / Series / Episode / Prop`。`KeyframeApproval` 与 `RenderJob` 为设计实体，随 M2/M4 落库；`StoryBible / ShotList / Shot / PanelScript` 作为 `SpecVersion` 内的 JSON 快照承载（非独立表）。`Series / Episode / Prop` 已落库，系列化生产能力（`prd.md` FR-12）随 M6 实现。**规格 JSON 快照在落库前经 `modules/spec/service.py` 的 Pydantic 契约强校验**（`validate_story_bible` / `validate_shot_list` / `validate_panel_script`），`Shot` 的结构化字段不再退化为自由态。**恢复语义已落地**（`modules/workflow/`）：失败事件进入 `WAITING_RECOVERY` 并把当前阶段存入 `checkpoint_ref`；该状态下普通事件被闸门拒绝，仅 `resume_run` 显式恢复可清除并回到 checkpoint 阶段。
+> **实现状态**：M0 已在 Python `models.py` 落库的表为 `VideoProject / WorkflowRun / WorkflowEvent / CostLedger / ModelProtocol / UserCredential / SpecVersion / Keyframe / VideoClip / MangaPage / MangaPanel / GenerationJob / Series / Episode / Prop`。`KeyframeApproval` 与 `RenderJob` 为设计实体，随 M2/M4 落库；`StoryBible / ShotList / Shot / PanelScript` 作为 `SpecVersion` 内的 JSON 快照承载（非独立表）。`Series / Episode / Prop` 已落库，系列化生产能力（`prd.md` FR-12）随 M6 实现。**规格 JSON 快照在落库前经 `modules/spec/service.py` 的 Pydantic 契约强校验**（`validate_story_bible` / `validate_shot_list` / `validate_panel_script`），`Shot` 的结构化字段不再退化为自由态。**恢复语义已落地**（`modules/workflow/`）：失败事件进入 `WAITING_RECOVERY` 并把当前阶段存入 `checkpoint_ref`；该状态下普通事件被闸门拒绝，仅 `resume_run` 显式恢复可清除并回到 checkpoint 阶段。**FR-12.5 相关表** `CharacterAsset / AdaptationPlan / DialogueTranslation` 与真实 provider 作业映射 `ProviderJob` 均已落库。
 
 **不变量**：
 - `VideoClip.keyframeId` 必须指向一个已通过 `KeyframeApproval` 的关键帧（ADR-3）；等价地，`Shot.approvedKeyframeVersionId` 必须已获批。
@@ -362,6 +398,16 @@ DRAFTING ──提交规格──> SPEC_READY ──人工确认──> SPEC_APP
 5. **逐格确认**：用户逐张批准；未确认画格停在 `WAITING_PANEL_APPROVAL`，审批记录写入。
 6. 全部通过 → `LayoutPort.composePages()` 叠加气泡与文字、页面排版 → PNG / PDF 导出 + 消耗审计报告。
 
+### 6.5 局部视觉/妆造适配（FR-12.5，P2 可选）
+
+三段式：**识别 → 决策 → 执行**；不改写不可变规格快照，适配结果按画格版本化落 `AdaptationPlan`。
+
+1. **识别**：结构化 `observations` 或画格 `visualIssues` 给出 8 个维度的问题：妆容 / 发型头饰 / 服装配饰 / 面部 / 身体 / 光影 / 背景 / 特效。真实视觉模型接入后只替换取数来源，契约不变。
+2. **决策**：每个目标带权限层级（固定 / 半固定 / 状态 / 镜头特征）、保护区域与继承/融合/验收约束。固定特征锁死并记录冲突；严重度 `none/minor/major/critical` 映射为「保持 / 微调 / 替换 / 重构」。规则优先级硬约束：**剧情正确性 > 角色一致性 > 时空 > 连续性**，之后才是情绪 > 审美 > 细节；表情属状态特征而非固定脸型。
+3. **执行**：全保持 → 记 `no_change`，不触发重绘；非保持目标 → 生成计划并调用 `regenerate_panel(mask=...)` 走 `InpaintPort` 局部重绘，避免整图重抽导致的角色漂移；不支持 inpaint 的 provider 降级整图重绘并记 `degradeReason`。
+4. 入口：`POST /panels/{id}/adapt`（`observations/directives/maskImageUrl/protocolId`）、`GET /panels/{id}/adaptations`；多语种译配走 `POST/GET /specs/{id}/translations`，译文在短剧合成与动漫排版时按需覆盖对白视图。
+5. 边界：识别当前由结构化输入驱动（非真实视觉识别）；与 ADR-11 的图像/视频 provider 独立配置一致，适配只消耗图像能力，不触发视频模型。
+
 ---
 
 ## 7. 接口契约
@@ -411,6 +457,16 @@ interface GenerationPort<Req, Job> {
   submit(req: Req): Promise<Job>;      // 幂等：idemKey 相同直接返回已有 job
   poll(jobId: string): Promise<Job>;
   cancel(jobId: string): Promise<void>;
+}
+
+interface GenerationJob {
+  jobId: string;
+  status: 'pending' | 'running' | 'done' | 'failed' | 'cancelled';
+  resultUrl: string | null;           // 真实 provider 资产落地为 file://
+  error: string | null;
+  estimatedCost: number;
+  actualCost: number | null;
+  degradeReason?: string | null;      // 不支持的 ControlNet / 参考图 / 尾帧等已忽略并说明
 }
 ```
 
@@ -516,6 +572,21 @@ run.completed / run.failed / run.cancelled
 ```
 
 事件 payload 必须含 `runId`、实体 id、`idempotencyKey`，且不含任何密钥信息。
+
+### 7.5 能力分层配置接口（ADR-11 落地）
+
+```
+GET  /config/providers            // 三个角色的当前配置 + 可选预设；apiKeyRef 只有引用名
+POST /config/providers/select     // { role, providerId, model?, baseUrl?, apiKeyRef? }，拒绝明文 Key
+GET  /config/media                // ffmpeg 路径、输出目录、可用性（无需 API Key）
+POST /production/plan             // { mode: slideshow|image_to_video|hybrid } → 链路/可行性
+POST /media/stitch                // 多图纵向拼接长图（无 AI API）
+POST /media/slideshow             // 图片合成视频：真实 FFmpeg → MP4（无需视频生成模型）
+```
+
+- 环境变量样例见 `worker/.env.example`；未配置 provider 时对应端口回退 mock，保持无 Key 开发链路可用。
+- `slideshow` 的 `requiresVideoModel=false`；只有 `image_to_video` / `hybrid` 需要视频 provider。
+- 适配相关：`POST /panels/{id}/adapt`、`GET /panels/{id}/adaptations`、`POST/GET /specs/{id}/translations`。
 
 ---
 

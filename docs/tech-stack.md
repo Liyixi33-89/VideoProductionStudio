@@ -224,7 +224,7 @@ preload（contextBridge）
 | 关键帧/视频资产 | `%APPDATA%/VideoProductionStudio/assets/` | 【Py】 | 对象存储降级为本地目录 |
 | API Key | TS `safeStorage` 加密后存本地配置 | 【TS】持密文，【Py】只见引用 | Windows 用 DPAPI，密文不落日志，不明文传给 worker |
 | Python 运行时 | `resources/python/`（uv 管理的 3.11） | 【Py】 | 随包分发，桌面包不限制体积 |
-| ffmpeg 二进制 | `resources/ffmpeg.exe` | 【Py】调用 | 随包分发，无需用户安装 |
+| ffmpeg 二进制 | `resources/ffmpeg.exe` | 【Py】调用 | 随包分发，无需用户安装；开发期由根 `node_modules/ffmpeg-static` 提供，worker 自动探测 |
 | 日志 | `%APPDATA%/VideoProductionStudio/logs/` | 【TS】+【Py】 | 网关与 worker 各自写入，脱敏后落盘 |
 
 ### 4.4 打包与分发

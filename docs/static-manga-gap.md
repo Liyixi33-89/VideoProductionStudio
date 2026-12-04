@@ -199,3 +199,22 @@
 回归测试 `test_adaptation_contracts_and_priority`、`test_adaptation_decision_protects_fixed_features_and_orders_by_priority`、`test_adaptation_end_to_end`。本轮新增 3 项 pytest，全仓 66 项 pytest + 四端 `tsc --noEmit` 通过。
 
 边界：识别当前由结构化输入驱动（非真实视觉识别）；局部重绘仍走 InpaintPort 的 mock 实现。真实视觉识别与真实修补模型待 provider 决策。
+
+---
+
+## 11. 本轮补齐：真实模型调用 / ControlNet provider + FFmpeg 合成（2026-12-04）
+
+按「理解 / 图像生成 / 视频生成三层能力独立」的规则落地，不把 ControlNet 或视频模型设为必选项。
+
+| 项 | 处理 | 回归测试 |
+|----|------|----------|
+| 三层 provider 独立配置 | `contracts/production.py` 扩展 + `modules/protocols/providers.py` 预设目录（Anthropic / OpenAI 兼容 / Gemini 兼容 / 本地 SD WebUI / custom-*）+ `resolver.py` 运行时解析；图像选真实 provider 不影响视频（仍回退 mock） | `test_provider_presets_separate_understanding_image_video_and_controlnet`、`test_resolver_selects_per_role_and_never_exposes_key` |
+| 密钥 hygiene | 配置端点只返回 `env:XXX` 引用名，`POST /config/providers/select` 拒绝明文 Key；明文仅由环境变量注入，HTTP 适配器不落库不打印 | `test_http_image_adapter_calls_provider_and_records_controlnet_degradation`、`test_config_endpoints_and_provider_selection` |
+| 真实图像/视频调用 | `http_adapter.py` 实现 OpenAI / Gemini / SD WebUI 的 submit、异步 operation 轮询、base64/URL 资产落地 `file://`；业务模块（keyframe / manga / video / character）统一经 `get_port()` 取端口 | `test_http_video_adapter_polls_async_operation_and_saves_asset` |
+| ControlNet 可选控制 | 供应商声明不支持时忽略控制图并在 `degradeReason`（契约 + Zod 镜像）说明；需要草图/骨架/深度时用 `sd-webui-local` 预设携带 `controlnet` 参数 | `test_http_image_adapter_sends_controlnet_when_preset_supports_it` |
+| FFmpeg 合成 | `pnpm add -Dw ffmpeg-static` 下载随包二进制（根 `node_modules/ffmpeg-static/ffmpeg.exe`）；`resolve_ffmpeg_path()` 自动探测；`compose_slideshow()` 真实执行 FFmpeg（concat manifest + sidecar SRT/mov_text + libx264），成片落真实 MP4 | `test_ffmpeg_static_is_available_without_path_configuration`、`test_compose_slideshow_really_runs_ffmpeg`、`test_compose_render_uses_ffmpeg_for_real_clips`、`test_media_slideshow_endpoint_creates_mp4` |
+
+- 规则已并入架构真源：ADR-11（三层能力独立 + 媒体引擎 + ControlNet 可选）、§4（新增实体）、§6.5（FR-12.5 识别→决策→执行）、§7.5（配置接口）；决策记录见 `decisions.md` #28–#30。
+- 配置入口：`GET /config/providers`、`POST /config/providers/select`、`GET /config/media`、`POST /production/plan`、`POST /media/slideshow`、`POST /media/stitch`；样例见 `worker/.env.example`。
+- 边界：未配置 provider 时仍走 mock（旧链路零改动）；视频片段是 `mock://` 占位时成片合成降级为 mock URL；远程素材下载需先由 provider 落地为 `file://`。
+
