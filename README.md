@@ -2,7 +2,7 @@
 
 独立的「对话改剧本 → 内容成片」双产线工作台：AI 生成剧本后，可选择生成**短剧**或**动漫**。开源项目，不运营在线服务、不提供模型套餐；用户自带模型 API Key，系统只做预估与记账。
 
-> 状态：**M0–M4 主链路已实现，M5 自定义/预算/恢复已接通**，mock 端口为默认回退；配置真实 provider 后图像/视频走真实 API，媒体引擎用随包 FFmpeg 真实合成。架构真源见 `docs/architecture.md`，实现核对见 `docs/static-manga-gap.md`。
+> 状态：**M0–M6 主链路已实现**（M5 自定义/预算/恢复、M6 系列化生产已接通），mock 端口为默认回退；配置真实 provider 后图像/视频走真实 API，媒体引擎用随包 FFmpeg 真实合成。架构真源见 `docs/architecture.md`，实现核对见 `docs/static-manga-gap.md`。
 
 ## 双产线
 
@@ -24,7 +24,7 @@
 
 详细决策见 `docs/architecture.md`（ADR）、`docs/decisions.md`、`docs/tech-stack.md`。
 
-## 当前进展（M0–M5 + P2 补充）
+## 当前进展（M0–M6 + P2 补充）
 
 - [x] pnpm workspace 骨架 + TS Zod 镜像契约（`shared/`）；Pydantic 契约为源，双端字段对齐
 - [x] Python worker：SQLAlchemy 业务模型、协议注册表、Prompt Registry、凭证引用管理
@@ -40,7 +40,8 @@
 - [x] TS 网关业务路由代理：配置/媒体/协议/凭证/规格/关键帧/视频/画格/适配/译配/运行/渲染全部透传 worker；配置类请求先做 Zod 契约门
 - [x] 网关代理回归测试：`pnpm --filter @vps/server test`（6 项）
 - [x] M5 自定义与恢复：设置页（provider 分层选择 + 自定义协议注册/连接测试/删除）、预算上限（worker GET/PUT + Zod 契约门 + 工作台面板）、只读运行记录 + 规格源页显式恢复（WAITING_RECOVERY）
-- [x] M5 回归：worker pytest 79 项通过、全仓 `tsc --noEmit` 通过
+- [x] M5 回归：worker pytest 81 项通过、全仓 `tsc --noEmit` 通过
+- [x] M6 系列化生产（FR-12 / ADR-9）：系列 → 剧集 → VideoProject 三级管理、统一画风与角色/场景锚点跨集复用、资产库（Prop）、按集批量生成与只读批量导出；规格挂靠系列时以系列级画风/锚点为准
 
 ## 快速开始
 
