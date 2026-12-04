@@ -929,3 +929,101 @@ async def test_manga_generate_approve_compose(tmp_path):
     assert result["outputUrl"].endswith(".pdf")
 
     await dispose_engine()
+
+
+# ---------- WorkflowRun 编排引擎 ----------
+
+
+@pytest.mark.asyncio
+async def test_workflow_start_run_and_state_transition(tmp_path):
+    """编排引擎：start_run 进入 KEYFRAMING，事件驱动推进到 COMPLETED。"""
+    from app.db import init_engine, init_schema, dispose_engine
+    from app.config import Settings
+    from app.modules.spec.service import approve_spec, commit_spec
+    from app.modules.workflow.service import (
+        get_run,
+        list_events,
+        record_event,
+        start_run,
+    )
+
+    settings = Settings(database_url=f"sqlite+aiosqlite:///{tmp_path / 'wf.db'}")
+    init_engine(settings)
+    await init_schema()
+
+    from app.models import VideoProject
+    async with get_session() as session:
+        session.add(VideoProject(id="p1", source_text="", status="DRAFTING", created_at="t", updated_at="t"))
+        await session.commit()
+
+    bible = {"id": "b1", "projectId": "p1", "version": 1, "logline": "x", "genre": "drama",
+             "style": "s", "characters": [], "locations": [], "constraints": []}
+    shot_list = {"id": "sl1", "projectId": "p1", "bibleVersionId": "b1", "version": 1,
+                 "shots": [{"id": "s1", "order": 0, "durationSec": 4.0, "characterIds": [], "visualPrompt": "特写", "motionPrompt": "推近"}]}
+    spec = await commit_spec("p1", "drama", bible, shot_list=shot_list)
+    await approve_spec(spec.id)
+
+    run = await start_run(spec.id)
+    assert run["status"] == "KEYFRAMING"
+    assert run["currentStage"] == "KEYFRAMING"
+    assert run["kind"] == "drama"
+
+    # 事件驱动推进：keyframe.completed → WAITING_KEYFRAME_APPROVAL
+    await record_event(run["id"], "keyframe.completed", {"shotId": "s1"})
+    r1 = await get_run(run["id"])
+    assert r1["currentStage"] == "WAITING_KEYFRAME_APPROVAL"
+
+    # keyframe.approved → VIDEO_GENERATING
+    await record_event(run["id"], "keyframe.approved", {"shotId": "s1"})
+    r2 = await get_run(run["id"])
+    assert r2["currentStage"] == "VIDEO_GENERATING"
+
+    # video.completed → COMPOSING
+    await record_event(run["id"], "video.completed", {"shotId": "s1"})
+    r3 = await get_run(run["id"])
+    assert r3["currentStage"] == "COMPOSING"
+
+    # render.completed → COMPLETED（终态）
+    await record_event(run["id"], "render.completed", {})
+    r4 = await get_run(run["id"])
+    assert r4["status"] == "COMPLETED"
+
+    # 事件列表 append-only
+    events = await list_events(run["id"])
+    assert len(events) == 5  # spec.approved + 4 个推进事件
+
+    await dispose_engine()
+
+
+@pytest.mark.asyncio
+async def test_workflow_manga_first_stage(tmp_path):
+    """动漫产线：start_run 进入 PANEL_GENERATING。"""
+    from app.db import init_engine, init_schema, dispose_engine
+    from app.config import Settings
+    from app.modules.spec.service import approve_spec, commit_spec
+    from app.modules.workflow.service import start_run
+
+    settings = Settings(database_url=f"sqlite+aiosqlite:///{tmp_path / 'wf2.db'}")
+    init_engine(settings)
+    await init_schema()
+
+    from app.models import VideoProject
+    async with get_session() as session:
+        session.add(VideoProject(id="p1", source_text="", status="DRAFTING", created_at="t", updated_at="t"))
+        await session.commit()
+
+    bible = {"id": "b1", "projectId": "p1", "version": 1, "logline": "x", "genre": "manga",
+             "style": "s", "characters": [], "locations": [], "constraints": []}
+    panel_script = {"id": "ps1", "projectId": "p1", "bibleVersionId": "b1", "version": 1,
+                    "readingDirection": "ltr", "pageSize": "a4",
+                    "pages": [{"id": "pg1", "projectId": "p1", "index": 0,
+                               "panels": [{"id": "mp1", "order": 0, "shape": "rect", "visualPrompt": "x", "bubbleText": []}],
+                               "layoutSpec": {}}]}
+    spec = await commit_spec("p1", "manga", bible, panel_script=panel_script)
+    await approve_spec(spec.id)
+
+    run = await start_run(spec.id)
+    assert run["currentStage"] == "PANEL_GENERATING"
+    assert run["kind"] == "manga"
+
+    await dispose_engine()

@@ -58,6 +58,13 @@ from .modules.manga.service import (
     generate_panels,
     reject_panel,
 )
+from .modules.workflow.service import (
+    WorkflowError,
+    get_run,
+    list_events,
+    record_event,
+    start_run,
+)
 
 
 @asynccontextmanager
@@ -282,6 +289,39 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except MangaError as exc:
             return JSONResponse(status_code=409, content={"error": "MANGA_ERROR", "details": str(exc)})
         return JSONResponse(status_code=201, content=result)
+
+    # ---------- WorkflowRun 编排引擎 ----------
+
+    @app.post("/runs", status_code=201)
+    async def start_run_endpoint(request: Request) -> Response:
+        """创建 WorkflowRun（绑定 APPROVED 规格，进入产线首阶段）。"""
+        try:
+            payload = await request.json()
+            view = await start_run(payload.get("specId", ""))
+        except WorkflowError as exc:
+            return JSONResponse(status_code=409, content={"error": "WORKFLOW_ERROR", "details": str(exc)})
+        return JSONResponse(status_code=201, content=view)
+
+    @app.get("/runs/{run_id}")
+    async def get_run_endpoint(run_id: str) -> Response:
+        view = await get_run(run_id)
+        if view is None:
+            return JSONResponse(status_code=404, content={"error": "RUN_NOT_FOUND"})
+        return JSONResponse(status_code=200, content=view)
+
+    @app.post("/runs/{run_id}/events", status_code=201)
+    async def record_event_endpoint(run_id: str, request: Request) -> Response:
+        """记录事件并推进状态机（幂等）。"""
+        try:
+            payload = await request.json()
+            view = await record_event(run_id, payload.get("type", ""), payload.get("payload", {}))
+        except WorkflowError as exc:
+            return JSONResponse(status_code=409, content={"error": "WORKFLOW_ERROR", "details": str(exc)})
+        return JSONResponse(status_code=201, content=view)
+
+    @app.get("/runs/{run_id}/events")
+    async def list_events_endpoint(run_id: str) -> dict[str, object]:
+        return {"items": await list_events(run_id)}
 
     @app.post("/protocols", status_code=201)
     async def register_protocol(request: Request) -> Response:
