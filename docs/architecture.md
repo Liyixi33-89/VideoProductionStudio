@@ -587,6 +587,7 @@ POST /media/slideshow             // 图片合成视频：真实 FFmpeg → MP4�
 - 环境变量样例见 `worker/.env.example`；未配置 provider 时对应端口回退 mock，保持无 Key 开发链路可用。
 - `slideshow` 的 `requiresVideoModel=false`；只有 `image_to_video` / `hybrid` 需要视频 provider。
 - 适配相关：`POST /panels/{id}/adapt`、`GET /panels/{id}/adaptations`、`POST/GET /specs/{id}/translations`。
+- **网关代理**：TS Fastify 网关已注册上述全部业务路由（含规格/审批/关键帧/视频/画格/运行/凭证/渲染），请求原样转发到 worker，网关不持有业务数据；`POST /config/providers/select` 与 `POST /production/plan` 先用 Zod 镜像契约做网关侧校验（失败 400、不跨进程），权威校验仍在 worker。实现见 `server/src/routes/business.ts`。
 
 ---
 

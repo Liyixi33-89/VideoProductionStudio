@@ -69,6 +69,11 @@ export const MediaEngineConfigSchema = z.object({
 });
 export type MediaEngineConfig = z.infer<typeof MediaEngineConfigSchema>;
 
+export const ProductionPlanRequestSchema = z.object({
+  mode: VideoProductionModeSchema.default('slideshow'),
+});
+export type ProductionPlanRequest = z.infer<typeof ProductionPlanRequestSchema>;
+
 export const ProductionPlanSchema = z.object({
   mode: VideoProductionModeSchema,
   steps: z.array(z.string()),

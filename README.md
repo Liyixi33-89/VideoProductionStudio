@@ -37,7 +37,8 @@
 - [x] `pytest` 78 项通过 + 全仓 `tsc --noEmit` 通过
 - [x] 真实 provider：理解 / 图像 / 视频三层独立配置 + 密钥引用；ControlNet 可选降级
 - [x] FFmpeg 合成：随包 `ffmpeg-static` 二进制 + 真实 MP4 输出；Pillow 排版已接入
-- [ ] TS 网关补齐业务路由代理（当前仅 health / protocols / mock）
+- [x] TS 网关业务路由代理：配置/媒体/协议/凭证/规格/关键帧/视频/画格/适配/译配/运行/渲染全部透传 worker；配置类请求先做 Zod 契约门
+- [x] 网关代理回归测试：`pnpm --filter @vps/server test`（5 项）
 
 ## 快速开始
 
@@ -100,7 +101,7 @@ pnpm test:worker     # 仅 Python worker 测试
 
 ```
 shared/    TS：Zod 镜像契约、领域类型、事件契约
-server/    TS：Fastify 网关（纯代理，不含业务模块）
+server/    TS：Fastify 网关（业务路由全量代理 + Zod 契约门，不含业务模块）
 worker/    Python：FastAPI + LangGraph + SQLAlchemy，业务数据与模块
 docs/      架构、决策、技术栈、PRD、调研
 client/ desktop/  规划中

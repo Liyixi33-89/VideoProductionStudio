@@ -8,4 +8,5 @@ export async function registerProtocolRoutes(app: FastifyInstance, proxy: Proxy)
   app.get('/protocols', proxy);
   app.post('/protocols', proxy);
   app.delete('/protocols/:id', proxy);
+  app.post('/protocols/:id/test-connection', proxy);
 }
