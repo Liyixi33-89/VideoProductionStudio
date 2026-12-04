@@ -821,3 +821,58 @@ async def test_video_cost_ledger_recorded(tmp_path):
         assert rows[0].actual is not None
 
     await dispose_engine()
+
+
+# ---------- M4 合成与导出 ----------
+
+
+def test_srt_timestamp_format():
+    """SRT 时间戳格式 HH:MM:SS,mmm。"""
+    from app.modules.compose.service import _format_srt_timestamp
+
+    assert _format_srt_timestamp(0.0) == "00:00:00,000"
+    assert _format_srt_timestamp(4.5) == "00:00:04,500"
+    assert _format_srt_timestamp(65.25) == "00:01:05,250"
+
+
+@pytest.mark.asyncio
+async def test_compose_video_with_srt_and_narration(tmp_path):
+    """合成：成片 + SRT 字幕 + TTS 旁白 + RenderJob 落库。"""
+    from app.db import init_engine, init_schema, dispose_engine
+    from app.config import Settings
+    from app.modules.spec.service import approve_spec, commit_spec
+    from app.modules.keyframe.service import approve_keyframe, generate_keyframes
+    from app.modules.video.service import generate_videos
+    from app.modules.compose.service import compose_video
+
+    settings = Settings(database_url=f"sqlite+aiosqlite:///{tmp_path / 'compose.db'}")
+    init_engine(settings)
+    await init_schema()
+
+    from app.models import VideoProject
+    async with get_session() as session:
+        session.add(VideoProject(id="p1", source_text="", status="DRAFTING", created_at="t", updated_at="t"))
+        await session.commit()
+
+    bible = {"id": "b1", "projectId": "p1", "version": 1, "logline": "x", "genre": "drama",
+             "style": "s", "characters": [], "locations": [], "constraints": []}
+    shot_list = {"id": "sl1", "projectId": "p1", "bibleVersionId": "b1", "version": 1,
+                 "shots": [
+                     {"id": "s1", "order": 0, "durationSec": 4.0, "characterIds": [], "visualPrompt": "特写", "motionPrompt": "推近", "dialogue": "你好"},
+                     {"id": "s2", "order": 1, "durationSec": 3.0, "characterIds": [], "visualPrompt": "全景", "motionPrompt": "", "dialogue": "再见"},
+                 ]}
+    spec = await commit_spec("p1", "drama", bible, shot_list=shot_list)
+    await approve_spec(spec.id)
+    kfs = await generate_keyframes(spec.id)
+    for kf in kfs:
+        await approve_keyframe(kf["id"])
+    await generate_videos(spec.id)
+
+    result = await compose_video(spec.id)
+    assert result["outputUrl"].endswith(".mp4")
+    assert "你好" in result["srt"]
+    assert "再见" in result["srt"]
+    assert "00:00:00,000" in result["srt"]  # 首句从 0 开始
+    assert len(result["narrationUrls"]) == 2  # 两句台词都配音
+
+    await dispose_engine()

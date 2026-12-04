@@ -209,6 +209,19 @@ class MangaPanel(Base):
     created_at: Mapped[str] = mapped_column(String)
 
 
+class RenderJob(Base):
+    """渲染任务：短剧视频合成 / 动漫页面排版导出。"""
+
+    __tablename__ = "render_jobs"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    project_id: Mapped[str] = mapped_column(ForeignKey("video_projects.id"))
+    kind: Mapped[str] = mapped_column(String)  # video | manga
+    status: Mapped[str] = mapped_column(String)  # pending | running | done | failed
+    output_url: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[str] = mapped_column(String)
+
+
 class GenerationJob(Base):
     """M0 mock 作业记录：submit 幂等键落库，poll 推进状态。"""
 

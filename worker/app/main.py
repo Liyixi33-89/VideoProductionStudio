@@ -50,6 +50,7 @@ from .modules.keyframe.service import (
     regenerate_keyframe,
 )
 from .modules.video.service import VideoError, generate_videos, list_videos
+from .modules.compose.service import ComposeError, compose_video
 
 
 @asynccontextmanager
@@ -223,6 +224,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def list_videos_endpoint(spec_id: str) -> dict[str, object]:
         """列出规格下已生成视频片段。"""
         return {"items": await list_videos(spec_id)}
+
+    # ---------- M4 合成与导出 ----------
+
+    @app.post("/specs/{spec_id}/compose", status_code=201)
+    async def compose_video_endpoint(spec_id: str) -> Response:
+        """合成短剧成片（TTS 旁白 + SRT 字幕 + 落库，FR-8/8.5）。"""
+        try:
+            result = await compose_video(spec_id)
+        except ComposeError as exc:
+            return JSONResponse(status_code=409, content={"error": "COMPOSE_ERROR", "details": str(exc)})
+        return JSONResponse(status_code=201, content=result)
 
     @app.post("/protocols", status_code=201)
     async def register_protocol(request: Request) -> Response:

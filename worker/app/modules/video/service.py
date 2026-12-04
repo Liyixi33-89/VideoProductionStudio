@@ -126,8 +126,9 @@ async def generate_videos(spec_id: str) -> list[dict]:
             session.add(ledger)
 
             results.append(_clip_to_view(clip))
+            # 每镜提交，释放 SQLite 写锁，避免与 mock 端口的独立 session 并发写冲突
+            await session.commit()
 
-        await session.commit()
         return results
 
 

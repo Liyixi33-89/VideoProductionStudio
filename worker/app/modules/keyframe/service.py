@@ -111,8 +111,9 @@ async def generate_keyframes(spec_id: str) -> list[dict]:
             )
             session.add(row)
             results.append(_keyframe_to_view(row))
+            # 每镜提交，释放 SQLite 写锁，避免与 mock 端口并发写冲突
+            await session.commit()
 
-        await session.commit()
         return results
 
 

@@ -28,6 +28,17 @@ def init_engine(settings: Settings) -> None:
     _engine = create_async_engine(url, echo=False)
     _session_factory = async_sessionmaker(_engine, expire_on_commit=False)
 
+    # SQLite 启用 WAL：允许读写并发，避免「database is locked」
+    if url.startswith("sqlite"):
+        from sqlalchemy import event
+
+        @event.listens_for(_engine.sync_engine, "connect")
+        def _set_sqlite_pragma(dbapi_connection, _connection_record):  # noqa: ANN001
+            cursor = dbapi_connection.cursor()
+            cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.execute("PRAGMA busy_timeout=5000")
+            cursor.close()
+
 
 async def init_schema() -> None:
     """M0 用 create_all 建表；生产演进用 Alembic 迁移。"""
