@@ -1909,3 +1909,211 @@ async def test_keyframe_negative_prompt_wired_and_free_text_fallback(tmp_path, m
     assert image_reqs[-1].negative_prompt is None  # 自由文本画风：不注入预设负面词
 
     await dispose_engine()
+
+
+# ---------- 场景参考图 / 多语种译配 ----------
+
+
+@pytest.mark.asyncio
+async def test_location_reference_images_reach_both_pipelines(tmp_path):
+    """场景参考图：locationId 双端契约 + 场景锚点进 refImages 与提示词（去重保序）。"""
+    from app.config import Settings
+    from app.contracts.spec import MangaPanel
+    from app.db import dispose_engine, init_engine, init_schema, get_session
+    from app.modules.character.service import resolve_reference_images
+    from app.modules.keyframe.service import generate_keyframes
+    from app.modules.manga.service import generate_panels
+    from app.modules.spec.service import approve_spec, commit_spec
+
+    panel = MangaPanel.model_validate({
+        "id": "mp1", "order": 0, "shape": "rect", "visualPrompt": "x",
+        "bubbleText": [], "locationId": "loc1",
+    })
+    assert panel.model_dump(by_alias=True)["locationId"] == "loc1"
+
+    settings = Settings(database_url=f"sqlite+aiosqlite:///{tmp_path / 'location.db'}")
+    init_engine(settings)
+    await init_schema()
+
+    from app.models import VideoProject
+    async with get_session() as session:
+        session.add(VideoProject(id="p1", source_text="", status="DRAFTING", created_at="t", updated_at="t"))
+        await session.commit()
+
+    bible = {
+        "id": "b1", "projectId": "p1", "version": 1, "logline": "x", "genre": "drama",
+        "style": "anime-clean",
+        "characters": [{"id": "c1", "name": "主角", "description": "男主", "appearance": "黑发",
+                        "costume": "风衣", "referenceImageUrl": "ref://char"}],
+        "locations": [
+            {"id": "loc1", "name": "雨夜天台", "description": "霓虹映照的湿滑天台",
+             "normalizedName": "天台", "referenceImageUrl": "ref://loc"},
+            {"id": "loc2", "name": "重复锚点", "description": "同图场景",
+             "normalizedName": "重复", "referenceImageUrl": "ref://char"},
+        ],
+        "constraints": [],
+    }
+    shot_list = {
+        "id": "sl1", "projectId": "p1", "bibleVersionId": "b1", "version": 1,
+        "shots": [{"id": "s1", "order": 0, "durationSec": 4.0,
+                   "characterIds": ["c1"], "locationId": "loc1",
+                   "visualPrompt": "仰拍", "motionPrompt": "推近"}],
+    }
+    panel_script = {
+        "id": "ps1", "projectId": "p1", "bibleVersionId": "b1", "version": 1,
+        "readingDirection": "ltr", "pageSize": "a4",
+        "pages": [{"id": "pg1", "projectId": "p1", "index": 0,
+                   "panels": [{"id": "mp1", "order": 0, "shape": "rect",
+                               "visualPrompt": "远景", "bubbleText": [],
+                               "characterIds": ["c1"], "locationId": "loc1"}],
+                   "layoutSpec": {}}],
+    }
+    drama_spec = await commit_spec("p1", "drama", bible, shot_list=shot_list)
+    manga_spec = await commit_spec("p1", "manga", bible, panel_script=panel_script)
+    await approve_spec(drama_spec.id)
+    await approve_spec(manga_spec.id)
+
+    kfs = await generate_keyframes(drama_spec.id)
+    assert kfs[0]["refImages"] == ["ref://char", "ref://loc"]
+    assert "场景「雨夜天台」" in kfs[0]["prompt"]
+    assert "霓虹映照的湿滑天台" in kfs[0]["prompt"]
+
+    panels = await generate_panels(manga_spec.id)
+    assert panels[0]["locationId"] == "loc1"
+    assert panels[0]["refImages"] == ["ref://char", "ref://loc"]
+    assert "场景「雨夜天台」" in panels[0]["visualPrompt"]
+
+    # 重复 URL 去重保序：角色与场景共用同一张图只出现一次
+    async with get_session() as session:
+        refs = await resolve_reference_images(session, ["c1"], bible, location_ids=["loc1", "loc2"])
+    assert refs == ["ref://char", "ref://loc"]
+
+    await dispose_engine()
+
+
+@pytest.mark.asyncio
+async def test_translation_endpoints_smoke(client):
+    """译配路由：非法语言 400 + 列表只读空数组。"""
+    r = await client.post("/specs/p1:spec:1/translations", json={"language": "xx"})
+    assert r.status_code == 400
+    assert r.json()["error"] == "TRANSLATION_ERROR"
+
+    r2 = await client.get("/specs/p1:spec:1/translations")
+    assert r2.status_code == 200
+    assert r2.json()["items"] == []
+
+
+def test_translation_mock_and_language_validation():
+    """FR-12.5：mock 翻译确定性 + 非法语言严格拒绝。"""
+    from app.modules.translation.service import (
+        TranslationError,
+        translate_text,
+        validate_language,
+    )
+
+    assert validate_language(" EN ") == "en"
+    assert translate_text("你好", "en") == "Hello"
+    assert translate_text("哗啦——", "ja") == "ざわ——"
+    assert translate_text("未知台词", "ja") == "[ja] 未知台词"
+    with pytest.raises(TranslationError):
+        validate_language("xx")
+
+
+@pytest.mark.asyncio
+async def test_translations_generated_and_consumed_by_compose(tmp_path, monkeypatch):
+    """FR-12.5：译文落独立表不改写快照；SRT/TTS 与动漫气泡排版均消费译文。"""
+    from app.config import Settings
+    from app.db import dispose_engine, init_engine, init_schema, get_session
+    from app.modules.compose.service import compose_video
+    from app.modules.keyframe.service import approve_keyframe, generate_keyframes
+    from app.modules.manga.service import approve_panel, compose_pages, generate_panels
+    from app.modules.protocols.mock import mock_tts_port
+    from app.modules.spec.service import approve_spec, commit_spec, get_spec
+    from app.modules.translation.service import (
+        get_translation,
+        generate_translations,
+        list_translations,
+    )
+    from app.modules.video.service import generate_videos
+
+    settings = Settings(database_url=f"sqlite+aiosqlite:///{tmp_path / 'i18n.db'}")
+    init_engine(settings)
+    await init_schema()
+
+    from app.models import VideoProject
+    async with get_session() as session:
+        session.add(VideoProject(id="p1", source_text="", status="DRAFTING", created_at="t", updated_at="t"))
+        await session.commit()
+
+    bible = {"id": "b1", "projectId": "p1", "version": 1, "logline": "x", "genre": "drama",
+             "style": "anime-clean", "characters": [], "locations": [], "constraints": []}
+    shot_list = {
+        "id": "sl1", "projectId": "p1", "bibleVersionId": "b1", "version": 1,
+        "shots": [{"id": "s1", "order": 0, "durationSec": 4.0, "characterIds": [],
+                   "visualPrompt": "特写", "motionPrompt": "推近", "dialogue": "你好"}],
+    }
+    panel_script = {
+        "id": "ps1", "projectId": "p1", "bibleVersionId": "b1", "version": 1,
+        "readingDirection": "ltr", "pageSize": "a4",
+        "pages": [{"id": "pg1", "projectId": "p1", "index": 0,
+                   "panels": [{"id": "mp1", "order": 0, "shape": "rect",
+                               "visualPrompt": "特写", "bubbleText": ["你好", "再见"]}],
+                   "layoutSpec": {}}],
+    }
+    drama_spec = await commit_spec("p1", "drama", bible, shot_list=shot_list)
+    manga_spec = await commit_spec("p1", "manga", bible, panel_script=panel_script)
+    await approve_spec(drama_spec.id)
+    await approve_spec(manga_spec.id)
+
+    en = await generate_translations(drama_spec.id, "en")
+    assert en["shots"] == {"s1": "Hello"}
+    assert (await get_translation(drama_spec.id, "en"))["language"] == "en"
+    assert [t["language"] for t in await list_translations(drama_spec.id)] == ["en"]
+
+    # 源规格快照未被改写（ADR-2）
+    snapshot = await get_spec(drama_spec.id)
+    assert snapshot["shotList"]["shots"][0]["dialogue"] == "你好"
+
+    # 短剧：SRT 与 TTS 消费译文，language 下发到 TTSRequest
+    kfs = await generate_keyframes(drama_spec.id)
+    await approve_keyframe(kfs[0]["id"])
+    await generate_videos(drama_spec.id)
+
+    tts_reqs = []
+    original_tts_submit = mock_tts_port.submit
+
+    async def spy_tts(req):
+        tts_reqs.append(req)
+        return await original_tts_submit(req)
+
+    monkeypatch.setattr(mock_tts_port, "submit", spy_tts)
+    result = await compose_video(drama_spec.id, language="en")
+    assert "Hello" in result["srt"] and "你好" not in result["srt"]
+    assert result["language"] == "en" and result["translationId"] == en["id"]
+    assert tts_reqs[0].text == "Hello" and tts_reqs[0].language == "en"
+
+    # 日语译文供动漫气泡排版消费
+    ja = await generate_translations(manga_spec.id, "ja")
+    assert ja["panels"] == {"mp1": ["こんにちは", "さようなら"]}
+    panels = await generate_panels(manga_spec.id)
+    for panel in panels:
+        await approve_panel(panel["id"])
+
+    import app.modules.manga.service as manga_module
+    layout_reqs = []
+    original_compose_layout = manga_module.compose_layout
+
+    async def spy_layout(req):
+        layout_reqs.append(req)
+        return await original_compose_layout(req)
+
+    monkeypatch.setattr(manga_module, "compose_layout", spy_layout)
+    page_result = await compose_pages(manga_spec.id, format="png", language="ja")
+    assert page_result["language"] == "ja"
+    assert layout_reqs[0].panels[0].bubble_text == ["こんにちは", "さようなら"]
+
+    # 未生成译文就直接指定语言 → 明确拒绝，不静默用原文
+    with pytest.raises(Exception):
+        await compose_video(drama_spec.id, language="ko")
+
+    await dispose_engine()

@@ -149,6 +149,7 @@ class MangaPanel(StrictModel):
     bubble_anchor: BubbleAnchor | None = Field(default=None, alias="bubbleAnchor")
     layout_hint: dict[str, Any] | None = Field(default=None, alias="layoutHint")
     character_ids: list[str] = Field(default_factory=list, alias="characterIds")
+    location_id: str | None = Field(default=None, alias="locationId")  # 场景锚点（FR-10A.2）
     control: dict[str, Any] | None = None  # ControlNet：{mode, imageUrl, strength}
     effects: list[dict[str, Any]] = Field(default_factory=list)  # 视觉特效贴纸（P2）
     image_url: str | None = Field(default=None, alias="imageUrl")

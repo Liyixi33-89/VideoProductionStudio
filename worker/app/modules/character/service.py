@@ -162,10 +162,12 @@ async def resolve_reference_images(
     session,
     character_ids: list[str],
     story_bible: dict | None = None,
+    location_ids: list[str] | None = None,
 ) -> list[str]:
-    """解析角色锚点图：StoryBible 里的 referenceImageUrl + 已生成的 CharacterAsset。
+    """解析锚点图：角色 referenceImageUrl + CharacterAsset + 场景 referenceImageUrl。
 
-    去重保序；调用方传入的 character_ids 决定范围（动漫画格未指定时用全体角色）。
+    去重保序；调用方传入的 character_ids 决定角色范围（动漫画格未指定时用全体角色），
+    location_ids 决定场景范围（FR-10A.2 场景参考图作为构图锚点）。
     """
     result: list[str] = []
     seen: set[str] = set()
@@ -195,6 +197,16 @@ async def resolve_reference_images(
             if row.image_url and row.image_url not in seen:
                 seen.add(row.image_url)
                 result.append(row.image_url)
+
+    # 场景锚点：StoryBible.locations[].referenceImageUrl（FR-10A.2）
+    if story_bible and location_ids:
+        loc_by_id = {loc.get("id"): loc for loc in (story_bible.get("locations") or [])}
+        for lid in location_ids:
+            location = loc_by_id.get(lid)
+            url = location.get("referenceImageUrl") if location else None
+            if url and url not in seen:
+                seen.add(url)
+                result.append(url)
 
     return result
 

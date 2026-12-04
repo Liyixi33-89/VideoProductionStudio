@@ -80,6 +80,12 @@ from .modules.character.service import (
     generate_reference_asset,
     list_reference_assets,
 )
+from .modules.translation.service import (
+    TranslationError,
+    generate_translations,
+    get_translation,
+    list_translations,
+)
 
 
 @asynccontextmanager
@@ -140,6 +146,47 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/characters/{character_id}/reference-assets")
     async def list_reference_assets_endpoint(character_id: str) -> dict[str, object]:
         return {"items": await list_reference_assets(character_id)}
+
+    # ---------- 多语种译配（FR-12.5，P2 可选） ----------
+
+    @app.post("/specs/{spec_id}/translations", status_code=201)
+    async def generate_translations_endpoint(spec_id: str, request: Request) -> Response:
+        """按目标语言生成对白/旁白译文（不改写规格快照，FR-12.5）。"""
+        try:
+            try:
+                payload = await request.json()
+                if not isinstance(payload, dict):
+                    payload = {}
+            except Exception:  # noqa: BLE001 - 空 body 默认译英文
+                payload = {}
+            view = await generate_translations(
+                spec_id,
+                payload.get("language", "en"),
+                payload.get("sourceLanguage", "zh"),
+            )
+        except TranslationError as exc:
+            return JSONResponse(
+                status_code=400,
+                content={"error": "TRANSLATION_ERROR", "details": str(exc)},
+            )
+        return JSONResponse(status_code=201, content=view)
+
+    @app.get("/specs/{spec_id}/translations")
+    async def list_translations_endpoint(spec_id: str) -> dict[str, object]:
+        return {"items": await list_translations(spec_id)}
+
+    @app.get("/specs/{spec_id}/translations/{language}")
+    async def get_translation_endpoint(spec_id: str, language: str) -> Response:
+        try:
+            view = await get_translation(spec_id, language)
+        except TranslationError as exc:
+            return JSONResponse(
+                status_code=400,
+                content={"error": "TRANSLATION_ERROR", "details": str(exc)},
+            )
+        if view is None:
+            return JSONResponse(status_code=404, content={"error": "TRANSLATION_NOT_FOUND"})
+        return JSONResponse(status_code=200, content=view)
 
     @app.post("/projects/{project_id}/generate-spec", status_code=200)
     async def generate_spec_endpoint(project_id: str, request: Request) -> Response:
@@ -290,10 +337,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # ---------- M4 合成与导出 ----------
 
     @app.post("/specs/{spec_id}/compose", status_code=201)
-    async def compose_video_endpoint(spec_id: str) -> Response:
-        """合成短剧成片（TTS 旁白 + SRT 字幕 + 落库，FR-8/8.5）。"""
+    async def compose_video_endpoint(spec_id: str, request: Request) -> Response:
+        """合成短剧成片（TTS 旁白 + SRT 字幕 + 落库，FR-8/8.5）。
+
+        body 可选：{ language? }；指定语言时消费已生成的译文。
+        """
         try:
-            result = await compose_video(spec_id)
+            try:
+                payload = await request.json()
+                if not isinstance(payload, dict):
+                    payload = {}
+            except Exception:  # noqa: BLE001 - 空 body 兼容旧行为
+                payload = {}
+            result = await compose_video(spec_id, language=payload.get("language"))
         except ComposeError as exc:
             return JSONResponse(status_code=409, content={"error": "COMPOSE_ERROR", "details": str(exc)})
         return JSONResponse(status_code=201, content=result)
@@ -367,7 +423,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """气泡排版 + 导出（FR-10A.4/10A.5）。"""
         try:
             payload = await request.json()
-            result = await compose_pages(spec_id, format=payload.get("format", "pdf"))
+            result = await compose_pages(
+                spec_id,
+                format=payload.get("format", "pdf"),
+                language=payload.get("language"),
+            )
         except MangaError as exc:
             return JSONResponse(status_code=409, content={"error": "MANGA_ERROR", "details": str(exc)})
         return JSONResponse(status_code=201, content=result)

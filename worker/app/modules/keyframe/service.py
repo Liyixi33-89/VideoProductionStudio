@@ -44,6 +44,15 @@ def _build_prompt(story_bible: dict, shot: dict) -> str:
     if prefix:
         parts.append(prefix)
     parts.append(f"{style}。{logline}")
+    # 场景锚点：从 StoryBible 注入本镜场景描述（FR-10A.2）
+    location_id = shot.get("locationId")
+    if location_id:
+        location = next(
+            (loc for loc in (bible.get("locations") or []) if loc.get("id") == location_id),
+            None,
+        )
+        if location and location.get("description"):
+            parts.append(f"场景「{location.get('name', '')}」：{location['description']}")
     # 角色锚点：从 StoryBible 注入本镜角色的外貌锚点（禁止逐镜独立描述）
     shot_character_ids = shot.get("characterIds") or []
     if shot_character_ids:
@@ -95,9 +104,12 @@ async def generate_keyframes(spec_id: str) -> list[dict]:
             if not shot_id:
                 continue
             prompt = _build_prompt(story_bible, shot)
-            # 锚点 = StoryBible referenceImageUrl + 已生成的身份板/三视图（跨镜一致）
+            # 锚点 = StoryBible 角色/场景参考图 + 已生成的身份板/三视图（跨镜一致）
             ref_images = await resolve_reference_images(
-                session, shot.get("characterIds") or [], story_bible
+                session,
+                shot.get("characterIds") or [],
+                story_bible,
+                location_ids=[shot["locationId"]] if shot.get("locationId") else [],
             )
 
             # 提交 + 轮询到完成（mock：第二次 poll 即 done）

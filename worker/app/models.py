@@ -212,6 +212,7 @@ class MangaPanel(Base):
     bubble_position: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # 气泡锚点 {x,y}
     layout_hint: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # 构图留白约束
     ref_images: Mapped[list] = mapped_column(JSON, default=list)  # 角色定妆照锚点（FR-10A.2）
+    location_id: Mapped[str | None] = mapped_column(String, nullable=True)  # 场景锚点（FR-10A.2）
     control: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # ControlNet：{mode,imageUrl,strength}（P2）
     effects: Mapped[list] = mapped_column(JSON, default=list)  # 视觉特效贴纸（P2）
     image_url: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -256,6 +257,27 @@ class CharacterAsset(Base):
     protocol_id: Mapped[str] = mapped_column(String)
     model_id: Mapped[str] = mapped_column(String)
     superseded_by_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[str] = mapped_column(String)
+
+
+class DialogueTranslation(Base):
+    """译文快照：按规格 + 语言存一份，不改写不可变规格（ADR-2 / FR-12.5 P2 可选）。
+
+    对白/旁白译文落独立表，短剧合成与动漫排版按需取用；源规格保持不可变。
+    """
+
+    __tablename__ = "dialogue_translations"
+    __table_args__ = (
+        UniqueConstraint("spec_id", "language", name="uq_translation_spec_lang"),
+    )
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    spec_id: Mapped[str] = mapped_column(String)
+    kind: Mapped[str] = mapped_column(String)  # drama | manga
+    language: Mapped[str] = mapped_column(String)
+    source_language: Mapped[str] = mapped_column(String, default="zh")
+    shots: Mapped[dict] = mapped_column(JSON, default=dict)  # {shotId: 译文}
+    panels: Mapped[dict] = mapped_column(JSON, default=dict)  # {panelId: [译文...]}
     created_at: Mapped[str] = mapped_column(String)
 
 

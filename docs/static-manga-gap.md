@@ -1,7 +1,7 @@
 # 静态连贯动漫能力核对与差距
 
 > 日期：2026-12-04
-> 状态：**实现状态快照**（P0 三项 + P1 三项 + P2 两项 + §2 遗留两项 + §7 两项均已修，2026-12-04）
+> 状态：**实现状态快照**（P0 三项 + P1 三项 + P2 两项 + §2 遗留两项 + §7 两项 + §8 两项均已修，2026-12-04）
 > 关联：`prd.md` FR-10A / FR-12 / FR-13、`architecture.md` ADR-7 / ADR-9、`research/generation-technical-notes.md`
 > 真源说明：功能定义以 `prd.md` 为准，架构以 `architecture.md` 为准；**本文只记录"文档承诺 vs 代码实现"的核对结果**，不修改需求范围。
 > 核对方法：逐项读 worker/client/server 源码取证，标注文件与行号；"✅"表示代码可运行路径已具备，"⚠️"表示有骨架但未接入，"❌"表示代码零实现。
@@ -143,7 +143,7 @@
 
 - `gap-analysis.md` 已于 2026-12-04 归档、不再更新；本文是其后新增的**实现状态核对**，不替代它。
 - `architecture.md` 仍是架构唯一真源；本文只暴露"代码未兑现文档"的具体位置。
-- P0 三项、P1 三项、P2 两项、§2 遗留两项与 §7 两项均已于 2026-12-04 修复（**58 项 pytest + 全仓 typecheck 通过**）；§4 总表已无 ❌ 项，本文转为完整实现状态快照。
+- P0 三项、P1 三项、P2 两项、§2 遗留两项、§7 两项与 §8 两项均已于 2026-12-04 修复（**62 项 pytest + 全仓 typecheck 通过**）；§4 总表已无 ❌ 项，本文转为完整实现状态快照。
 
 ---
 
@@ -155,4 +155,16 @@
 | 画风 negativePrompt 接入 | `presets.negative_prompt_for()`（只认预设 id，自由文本返回 None）；画格生成/重绘、关键帧生成/重绘、角色资产生成的图片请求与 inpaint 请求均填 `negativePrompt`；画格与关键帧落库并在视图回显，重绘沿用 | `test_negative_prompt_for_preset_and_free_text`、`test_manga_negative_prompt_wired_to_generation_and_redraw`、`test_keyframe_negative_prompt_wired_and_free_text_fallback` |
 
 - 两项均为契约 + 服务层改动，未引入依赖；本轮新增 4 项 pytest，全仓 58 项 pytest + 四端 `tsc --noEmit` 通过。
-- 仍为 mock 的部分（真实模型/ControlNet 调用、Pillow 气泡与特效绘制、ffmpeg 合成、多语种翻译）不在本轮范围。
+- 仍为 mock 的部分（真实模型/ControlNet 调用、Pillow 气泡与特效绘制、ffmpeg 合成）不在本轮范围；多语种翻译的确定性 mock 实现见 §8。
+
+---
+
+## 8. 本轮补齐：场景参考图与多语种译配（2026-12-04）
+
+| 项 | 处理 | 回归测试 |
+|----|------|----------|
+| 场景参考图接入 | `MangaPanel.locationId`（Pydantic + Zod + ORM）落库回显；`resolve_reference_images()` 在角色锚点之外解析 `StoryBible.locations[].referenceImageUrl`，去重保序；关键帧与画格均注入场景描述与参考图 | `test_location_reference_images_reach_both_pipelines` |
+| 多语种译配（FR-12.5，P2 可选） | 译文落独立表 `DialogueTranslation`（spec_id + language 唯一），不改写不可变规格；`translate_text()` 为确定性 mock（词表命中给译文，其余加 `[lang]` 占位）；`POST/GET /specs/{id}/translations` 路由；`compose_video(language=)` 用译文生成 SRT 并下发 `TTSRequest.language`，`compose_pages(language=)` 用译文替换气泡文本 | `test_translation_mock_and_language_validation`、`test_translation_endpoints_smoke`、`test_translations_generated_and_consumed_by_compose` |
+
+- 两项均为契约 + 服务层改动，未引入依赖；本轮新增 4 项 pytest，全仓 62 项 pytest + 四端 `tsc --noEmit` 通过。
+- 边界：真实翻译模型未接入（替换 `translate_text()` 即可，契约与链路不变）；FR-12.5 中的「局部视觉/妆造适配」未实现。

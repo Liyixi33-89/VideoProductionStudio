@@ -19,6 +19,7 @@ from sqlalchemy import select
 from ...db import get_session
 from ...models import CostLedger, RenderJob, SpecVersion, VideoClip
 from ..protocols.mock import mock_tts_port
+from ..translation.service import get_translation
 
 
 class ComposeError(ValueError):
@@ -62,10 +63,11 @@ def _build_srt(shots: list[dict], clips: list[VideoClip]) -> str:
     return "\n".join(blocks)
 
 
-async def compose_video(spec_id: str) -> dict:
+async def compose_video(spec_id: str, language: str | None = None) -> dict:
     """合成短剧成片：TTS 旁白 + SRT 字幕 + 合成落库。
 
-    返回 { renderJobId, outputUrl, srt, narrationUrls }。
+    language 非空时取该语言译文（需先生成）用于 SRT 与 TTS（FR-12.5）。
+    返回 { renderJobId, outputUrl, srt, narrationUrls, language, translationId }。
     """
     async with get_session() as session:
         spec = await session.get(SpecVersion, spec_id)
@@ -77,6 +79,21 @@ async def compose_video(spec_id: str) -> dict:
             raise ComposeError(f"spec '{spec_id}' has no shotList")
 
         shots = spec.shot_list_json.get("shots", [])
+        # FR-12.5：目标语言译文不改写源规格，合成时覆盖到对白视图
+        translation = await get_translation(spec_id, language) if language else None
+        if language and translation is None:
+            raise ComposeError(
+                f"no {language} translation for spec '{spec_id}'; generate translations first"
+            )
+        localized_shots = shots
+        if translation:
+            translated = translation["shots"]
+            localized_shots = [
+                {**shot, "dialogue": translated[shot["id"]]}
+                if shot.get("id") in translated else shot
+                for shot in shots
+            ]
+
         # 已生成的视频片段（按 shot_id 索引）
         clips = (
             await session.execute(
@@ -93,20 +110,20 @@ async def compose_video(spec_id: str) -> dict:
         # TTS 旁白：逐句配音（固定声线映射，FR-8.5.1）
         narration_urls: list[str] = []
         voice_id = "voice-narrator"
-        for shot in shots:
+        for shot in localized_shots:
             dialogue = (shot.get("dialogue") or "").strip()
             if not dialogue:
                 continue
             idem_key = f"{spec_id}:{shot.get('id')}:tts"
-            req = _tts_request(dialogue, voice_id, idem_key)
+            req = _tts_request(dialogue, voice_id, idem_key, language)
             job = await mock_tts_port.submit(req)
             await mock_tts_port.poll(job.job_id)
             job = await mock_tts_port.poll(job.job_id)
             if job.status.value == "done" and job.result_url:
                 narration_urls.append(job.result_url)
 
-        # SRT 字幕
-        srt = _build_srt(shots, clips)
+        # SRT 字幕（目标语言译文）
+        srt = _build_srt(localized_shots, clips)
 
         # 合成（mock 输出成片 URL）
         render_id = f"{spec_id}:compose:v1"
@@ -143,10 +160,17 @@ async def compose_video(spec_id: str) -> dict:
             "outputUrl": output_url,
             "srt": srt,
             "narrationUrls": narration_urls,
+            "language": language,
+            "translationId": translation["id"] if translation else None,
         }
 
 
-def _tts_request(text: str, voice_id: str, idem_key: str) -> object:
+def _tts_request(
+    text: str,
+    voice_id: str,
+    idem_key: str,
+    language: str | None = None,
+) -> object:
     from ...contracts.protocols import TTSRequest
 
-    return TTSRequest(text=text, voiceId=voice_id, idemKey=idem_key)
+    return TTSRequest(text=text, voiceId=voice_id, language=language, idemKey=idem_key)

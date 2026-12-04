@@ -32,6 +32,7 @@ from ..character.service import resolve_reference_images
 from ..protocols.mock import compose_layout, mock_image_port, mock_inpaint_port
 from ..protocols.registry import protocol_registry
 from ..style.presets import negative_prompt_for, prompt_prefix_for
+from ..translation.service import get_translation
 
 
 class MangaError(ValueError):
@@ -175,6 +176,16 @@ def _build_panel_prompt(story_bible: dict, panel: dict, control_supported: bool 
         parts.append(prefix)
     parts.append(style)
 
+    # 场景锚点：StoryBible.locations 描述 + 参考图（FR-10A.2）
+    location_id = panel.get("locationId")
+    if location_id:
+        location = next(
+            (loc for loc in (bible.get("locations") or []) if loc.get("id") == location_id),
+            None,
+        )
+        if location and location.get("description"):
+            parts.append(f"场景「{location.get('name', '')}」：{location['description']}")
+
     # 角色锚点：本格绑定的角色（panel.characterIds），未指定则用 StoryBible 全体角色
     char_ids = panel.get("characterIds") or []
     characters = bible.get("characters") or []
@@ -219,7 +230,12 @@ async def _panel_ref_images(session, story_bible: dict, panel: dict) -> list[str
     char_ids = panel.get("characterIds") or [
         c.get("id") for c in (story_bible.get("characters") or []) if c.get("id")
     ]
-    return await resolve_reference_images(session, char_ids, story_bible)
+    return await resolve_reference_images(
+        session,
+        char_ids,
+        story_bible,
+        location_ids=[panel["locationId"]] if panel.get("locationId") else [],
+    )
 
 
 async def generate_panels(spec_id: str, protocol_id: str | None = None) -> list[dict]:
@@ -309,6 +325,7 @@ async def generate_panels(spec_id: str, protocol_id: str | None = None) -> list[
                     ref_images=ref_images,
                     control=control,
                     effects=panel.get("effects") or [],
+                    location_id=panel.get("locationId"),
                     degrade_reason=control_degrade,
                     image_url=job.result_url,
                     approved_at=None,
@@ -432,10 +449,11 @@ async def regenerate_panel(
         return _panel_to_view(panel)
 
 
-async def compose_pages(spec_id: str, format: str = "pdf") -> dict:
+async def compose_pages(spec_id: str, format: str = "pdf", language: str | None = None) -> dict:
     """对已确认画格做气泡排版 + 导出（FR-10A.4/10A.5）。
 
     只排版已确认画格；未确认画格不出现（FR-10A 验收）。
+    language 非空时取该语言气泡译文（FR-12.5），不改写源规格。
     """
     async with get_session() as session:
         spec = await session.get(SpecVersion, spec_id)
@@ -445,12 +463,22 @@ async def compose_pages(spec_id: str, format: str = "pdf") -> dict:
             raise MangaError(f"spec '{spec_id}' must be APPROVED")
 
         pages = spec.panel_script_json.get("pages", [])
+        # FR-12.5：目标语言译文不改写源规格，排版时覆盖气泡文本
+        translation = await get_translation(spec_id, language) if language else None
+        if language and translation is None:
+            raise MangaError(
+                f"no {language} translation for spec '{spec_id}'; generate translations first"
+            )
+
         # 收集已确认画格（按 page/order）
         approved_panels: list[dict] = []
         for page in pages:
             page_id = page.get("id")
             for panel in page.get("panels", []):
                 panel_id = panel.get("id")
+                translated_bubbles = (
+                    translation["panels"].get(panel_id) if translation else None
+                )
                 row_id = f"{spec_id}:{page_id}:{panel_id}"
                 row = await session.get(MangaPanelRow, row_id)
                 if row is not None and row.approved_at is not None and row.image_url:
@@ -458,7 +486,7 @@ async def compose_pages(spec_id: str, format: str = "pdf") -> dict:
                     approved_panels.append({
                         "imageUrl": row.image_url,
                         "shape": row.shape,
-                        "bubbleText": row.bubble_text,
+                        "bubbleText": translated_bubbles or row.bubble_text,
                         "bubblePosition": layout,
                         "bubbleType": row.bubble_type,
                         "textBoxKind": _text_box_kind(row),
@@ -500,6 +528,8 @@ async def compose_pages(spec_id: str, format: str = "pdf") -> dict:
             "panelCount": len(approved_panels),
             "effectsApplied": result.effects_applied,  # P2：排版层实际消费的特效
             "textBoxesApplied": result.text_boxes_applied,  # 实际使用的文本框类型
+            "language": language,
+            "translationId": translation["id"] if translation else None,
         }
 
 
@@ -536,6 +566,7 @@ def _panel_to_view(row: MangaPanelRow) -> dict:
         "bubblePosition": row.bubble_position,
         "layoutHint": row.layout_hint,
         "refImages": list(row.ref_images or []),
+        "locationId": row.location_id,
         "control": row.control,
         "effects": list(row.effects or []),
         "imageUrl": row.image_url,
