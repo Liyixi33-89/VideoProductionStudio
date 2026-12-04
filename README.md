@@ -2,7 +2,7 @@
 
 独立的「对话改剧本 → 内容成片」双产线工作台：AI 生成剧本后，可选择生成**短剧**或**动漫**。开源项目，不运营在线服务、不提供模型套餐；用户自带模型 API Key，系统只做预估与记账。
 
-> 状态：**M0–M4 主链路已实现**，mock 端口为默认回退；配置真实 provider 后图像/视频走真实 API，媒体引擎用随包 FFmpeg 真实合成。架构真源见 `docs/architecture.md`，实现核对见 `docs/static-manga-gap.md`。
+> 状态：**M0–M4 主链路已实现，M5 自定义/预算/恢复已接通**，mock 端口为默认回退；配置真实 provider 后图像/视频走真实 API，媒体引擎用随包 FFmpeg 真实合成。架构真源见 `docs/architecture.md`，实现核对见 `docs/static-manga-gap.md`。
 
 ## 双产线
 
@@ -24,7 +24,7 @@
 
 详细决策见 `docs/architecture.md`（ADR）、`docs/decisions.md`、`docs/tech-stack.md`。
 
-## 当前进展（M0–M4 + P2 补充）
+## 当前进展（M0–M5 + P2 补充）
 
 - [x] pnpm workspace 骨架 + TS Zod 镜像契约（`shared/`）；Pydantic 契约为源，双端字段对齐
 - [x] Python worker：SQLAlchemy 业务模型、协议注册表、Prompt Registry、凭证引用管理
@@ -38,7 +38,9 @@
 - [x] 真实 provider：理解 / 图像 / 视频三层独立配置 + 密钥引用；ControlNet 可选降级
 - [x] FFmpeg 合成：随包 `ffmpeg-static` 二进制 + 真实 MP4 输出；Pillow 排版已接入
 - [x] TS 网关业务路由代理：配置/媒体/协议/凭证/规格/关键帧/视频/画格/适配/译配/运行/渲染全部透传 worker；配置类请求先做 Zod 契约门
-- [x] 网关代理回归测试：`pnpm --filter @vps/server test`（5 项）
+- [x] 网关代理回归测试：`pnpm --filter @vps/server test`（6 项）
+- [x] M5 自定义与恢复：设置页（provider 分层选择 + 自定义协议注册/连接测试/删除）、预算上限（worker GET/PUT + Zod 契约门 + 工作台面板）、只读运行记录 + 规格源页显式恢复（WAITING_RECOVERY）
+- [x] M5 回归：worker pytest 79 项通过、全仓 `tsc --noEmit` 通过
 
 ## 快速开始
 
@@ -85,7 +87,7 @@ pnpm test:worker     # 仅 Python worker 测试
 
 | 角色 | 变量 | 可选 provider |
 |------|------|------|
-| 多模态理解 | `LLM_PROVIDER` / `LLM_API_KEY` / `LLM_MODEL` | `anthropic-compatible`（默认） |
+| 多模态理解 | `LLM_PROVIDER` / `LLM_API_KEY` / `LLM_MODEL` | `hy4-flash`（测试默认，腾讯 OpenAI 兼容）/ `anthropic-compatible` |
 | 图像生成 / 编辑 / 参考图 / ControlNet | `IMAGE_PROVIDER` / `IMAGE_API_KEY` / `IMAGE_MODEL` | `openai-compatible`、`gemini-compatible`、`sd-webui-local`、`custom-*` |
 | 图生视频 / 文生视频 | `VIDEO_PROVIDER` / `VIDEO_API_KEY` / `VIDEO_MODEL` | `openai-compatible`、`gemini-compatible`、`custom-*` |
 | 媒体处理（无 Key） | `WORKER_FFMPEG_PATH`（留空自动探测） | `node_modules/ffmpeg-static` |
@@ -94,6 +96,7 @@ pnpm test:worker     # 仅 Python worker 测试
 - 密钥只从环境变量注入；`/config/providers` 只显示 `apiKeyRef`（如 `env:IMAGE_API_KEY`），明文不落库、不进日志。
 - 运行期可 `POST /config/providers/select`：`{"role":"image","providerId":"gemini-compatible","apiKeyRef":"env:IMAGE_API_KEY"}`。
 - ControlNet 是可选条件控制：不支持的供应商会忽略控制图并在 `degradeReason` 说明；需要草图/骨架/深度精确控制时选 `sd-webui-local`。
+- 测试默认 provider 是 `hy4-flash`（腾讯，OpenAI 兼容）：端点 `http://tokenmanns.woa.com/api/chat/completions`、模型 `hy4-flash` 已内置，只需在启动 worker 的进程环境里填 `LLM_API_KEY`（桌面端可在设置页加密保存同名变量），无需改 URL / 模型。设置页的「测试 LLM Key」会发一个 128-token 的最小请求验证 Key/端点/模型，密钥不回显；旧变量 `ANTHROPIC_*` 仅在使用 `anthropic-compatible` 时生效。
 - 图片合成视频不需要视频模型：`POST /production/plan` 对 `slideshow` 返回 `requiresVideoModel=false`；`POST /media/slideshow` 真实执行 FFmpeg 产出 MP4。
 - `POST /media/stitch` 仅做图片拼接长图，不调用任何 AI API。
 
