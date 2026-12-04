@@ -201,6 +201,27 @@ CUSTOM_OPENAI = ProviderPreset(
     note="中转/自建服务：用 IMAGE_BASE_URL、VIDEO_BASE_URL 指向其 OpenAI 兼容路径。",
 )
 
+# 测试默认：腾讯 HY4 flash（OpenAI 兼容 chat/completions）。
+# apiKey 留空由用户自行填写：环境变量 LLM_API_KEY（或桌面端加密保存同名变量）。
+HY4_FLASH = ProviderPreset(
+    id="hy4-flash",
+    name="HY4 flash（腾讯 · OpenAI 兼容）",
+    roles=(ProviderRole.llm,),
+    api_kind="openai",
+    base_url="http://tokenmanns.woa.com/api",
+    auth_scheme=AuthScheme.bearer,
+    auth_header="Authorization",
+    key_env={ProviderRole.llm: ("LLM_API_KEY", "HY4_API_KEY")},
+    models={ProviderRole.llm: "hy4-flash"},
+    endpoints={"llm": "/chat/completions"},
+    response_paths={"llm_text": "choices[0].message.content"},
+    capabilities=_caps(supportsRefImages=True, maxRefImages=4),
+    capabilities_by_role={
+        ProviderRole.llm: (ProviderCapability.vision,),  # supportsImages=true
+    },
+    note="supportsToolCall=true（本工作流当前不消费工具调用）；Key 由 LLM_API_KEY 环境变量注入。",
+)
+
 CUSTOM_GEMINI = ProviderPreset(
     id="custom-gemini",
     name="自定义 Gemini 兼容端点",
@@ -222,6 +243,7 @@ CUSTOM_GEMINI = ProviderPreset(
 )
 
 BUILTIN_PROVIDER_PRESETS: tuple[ProviderPreset, ...] = (
+    HY4_FLASH,
     ANTHROPIC,
     OPENAI_COMPATIBLE,
     GEMINI_COMPATIBLE,

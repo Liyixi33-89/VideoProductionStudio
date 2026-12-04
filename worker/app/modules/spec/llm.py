@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
+from typing import Any
 
 import httpx
 
@@ -132,6 +133,62 @@ def _build_request(
     )
 
 
+# OpenAI 兼容供应商的响应字段并不统一：推理模型常把文本放在 reasoning_content，
+# 流式网关可能用 delta.content；主字段为空时依次回退，避免误判为「无响应」。
+_OPENAI_TEXT_CANDIDATES = (
+    "choices[0].message.content",
+    "choices[0].message.reasoning_content",
+    "choices[0].delta.content",
+    "choices[0].text",
+    "text",
+)
+
+
+def _extract_llm_text(data: Any, api_kind: str, text_path: str) -> str:
+    if api_kind == "anthropic":
+        blocks = data.get("content", []) if isinstance(data, dict) else []
+        return "".join(
+            str(block.get("text", ""))
+            for block in blocks
+            if isinstance(block, dict) and block.get("type", "text") == "text"
+        )
+    if api_kind == "gemini":
+        return str(_extract(data, text_path) or "")
+    seen: set[str] = set()
+    for path in (text_path, *_OPENAI_TEXT_CANDIDATES):
+        if path in seen:
+            continue
+        seen.add(path)
+        value = _extract(data, path)
+        if isinstance(value, str) and value.strip():
+            return value
+        if isinstance(value, list):
+            joined = "".join(
+                str(part.get("text", "")) for part in value if isinstance(part, dict)
+            )
+            if joined.strip():
+                return joined
+    return ""
+
+
+async def chat_raw(config: LLMConfig, system: str, user: str, max_tokens: int = 64) -> tuple[int, str]:
+    """最小认证/连通性测试：返回 (HTTP 状态码, 文本片段)，不要求模型输出 JSON。"""
+    url, headers, body, text_path = _build_request(config, system, user, max_tokens)
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.post(url, headers=headers, json=body)
+    except httpx.HTTPError as exc:
+        raise LLMError(f"LLM 请求失败: {exc}") from exc
+    if resp.status_code >= 400:
+        raise LLMError(f"LLM 返回 {resp.status_code}: {resp.text[:200]}")
+    try:
+        data = resp.json()
+    except ValueError as exc:
+        raise LLMOutputError("LLM 响应不是 JSON") from exc
+    text = _extract_llm_text(data, config.api_kind, text_path)
+    return resp.status_code, str(text)[:500]
+
+
 async def chat_json(config: LLMConfig, system: str, user: str, max_tokens: int = 4096) -> dict:
     """调用 LLM 并返回结构化 JSON（dict）。
 
@@ -150,15 +207,7 @@ async def chat_json(config: LLMConfig, system: str, user: str, max_tokens: int =
         raise LLMError(f"LLM 返回 {resp.status_code}: {resp.text[:200]}")
 
     data = resp.json()
-    if config.api_kind == "anthropic":
-        text_parts = [
-            block.get("text", "")
-            for block in data.get("content", [])
-            if block.get("type") == "text"
-        ]
-        text = "".join(text_parts)
-    else:
-        text = _extract(data, text_path) or ""
+    text = _extract_llm_text(data, config.api_kind, text_path)
 
     if not text:
         raise LLMOutputError("LLM 响应无 text 内容块")
