@@ -11,6 +11,8 @@ export const CapabilitiesSchema = z.object({
   nativeAudio: z.boolean().optional(),
   supportsAudioInput: z.boolean().optional(),
   supportsVoiceCloning: z.boolean().optional(),
+  supportsInpainting: z.boolean().optional(), // 局部重绘（修补穿帮细节，不整张重抽）
+  supportsOutpainting: z.boolean().optional(), // 扩图（补背景/改变画幅）
 });
 
 export type Capabilities = z.infer<typeof CapabilitiesSchema>;
@@ -72,9 +74,25 @@ export const TTSRequestSchema = z.object({
   idemKey: z.string(),
 });
 
+/**
+ * 局部重绘（Inpainting）请求：只重画 mask 区域，保留其余部分。
+ * mask 为「要重画的区域」遮罩；maskMode 决定遮罩语义。
+ */
+export const InpaintRequestSchema = z.object({
+  sourceImageUrl: z.string(), // 原图（已生成的关键帧/画格）
+  maskImageUrl: z.string(), // 遮罩图（白色=重画区域，黑色=保留）
+  prompt: z.string(), // 重绘内容的描述
+  negativePrompt: z.string().optional(),
+  maskMode: z.enum(['replace', 'expand']).default('replace'), // replace=局部重绘，expand=扩图
+  strength: z.number().min(0).max(1).optional(), // 重绘强度，控制保留程度
+  refImages: z.array(z.string()).default([]),
+  idemKey: z.string(),
+});
+
 export type ImageGenerationRequest = z.infer<typeof ImageGenerationRequestSchema>;
 export type VideoGenerationRequest = z.infer<typeof VideoGenerationRequestSchema>;
 export type TTSRequest = z.infer<typeof TTSRequestSchema>;
+export type InpaintRequest = z.infer<typeof InpaintRequestSchema>;
 
 // ---------- 作业状态 ----------
 

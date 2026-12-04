@@ -30,6 +30,8 @@ class Capabilities(StrictModel):
     native_audio: bool | None = Field(default=None, alias="nativeAudio")
     supports_audio_input: bool | None = Field(default=None, alias="supportsAudioInput")
     supports_voice_cloning: bool | None = Field(default=None, alias="supportsVoiceCloning")
+    supports_inpainting: bool | None = Field(default=None, alias="supportsInpainting")
+    supports_outpainting: bool | None = Field(default=None, alias="supportsOutpainting")
 
 
 class Pricing(StrictModel):
@@ -91,6 +93,24 @@ class TTSRequest(StrictModel):
     emotion: str | None = None
     language: str | None = None
     authorized_for_cloning: bool | None = Field(default=None, alias="authorizedForCloning")
+    idem_key: str = Field(alias="idemKey")
+
+
+class MaskMode(str, Enum):
+    replace = "replace"
+    expand = "expand"
+
+
+class InpaintRequest(StrictModel):
+    """局部重绘：只重画 mask 区域，保留其余部分。"""
+
+    source_image_url: str = Field(alias="sourceImageUrl")
+    mask_image_url: str = Field(alias="maskImageUrl")
+    prompt: str
+    negative_prompt: str | None = Field(default=None, alias="negativePrompt")
+    mask_mode: MaskMode = Field(default=MaskMode.replace, alias="maskMode")
+    strength: float | None = Field(default=None, ge=0, le=1)
+    ref_images: list[str] = Field(default_factory=list, alias="refImages")
     idem_key: str = Field(alias="idemKey")
 
 

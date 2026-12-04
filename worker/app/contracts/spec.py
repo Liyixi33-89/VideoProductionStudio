@@ -1,0 +1,220 @@
+"""规格契约（Pydantic 源）：系列 / 剧集 / 资产库 / StoryBible / ShotList / Shot。
+
+对齐 shared/src/domain/spec.ts 的 Zod 镜像。wire 格式用 camelCase，内部 snake_case。
+本模块承载 ADR-2（追溯链）、ADR-3（逐镜门）、ADR-9（系列层级）与智能分镜结构化字段。
+"""
+
+from __future__ import annotations
+
+from enum import Enum
+from typing import Any
+
+from pydantic import Field
+
+from .protocols import StrictModel
+
+
+class PipelineKind(str, Enum):
+    drama = "drama"
+    manga = "manga"
+
+
+class ShotSize(str, Enum):
+    extreme_close_up = "extreme_close_up"
+    close_up = "close_up"
+    medium = "medium"
+    medium_long = "medium_long"
+    long = "long"
+    extreme_long = "extreme_long"
+    full = "full"
+
+
+class CameraMovement(str, Enum):
+    static = "static"
+    push_in = "push_in"
+    pull_out = "pull_out"
+    pan = "pan"
+    tilt = "tilt"
+    track = "track"
+    follow = "follow"
+    handheld = "handheld"
+    zoom = "zoom"
+
+
+class HookType(str, Enum):
+    hook = "hook"
+    reversal = "reversal"
+    cliffhanger = "cliffhanger"
+    none = "none"
+
+
+class Character(StrictModel):
+    id: str
+    name: str
+    description: str
+    appearance: str  # 外貌锚点（不变项）
+    costume: str  # 服装与体型（不变项）
+    reference_image_url: str | None = Field(default=None, alias="referenceImageUrl")
+    voice_id: str | None = Field(default=None, alias="voiceId")
+    emotion_tags: list[str] | None = Field(default=None, alias="emotionTags")
+
+
+class Location(StrictModel):
+    id: str
+    name: str
+    description: str
+    normalized_name: str = Field(alias="normalizedName")
+    reference_image_url: str | None = Field(default=None, alias="referenceImageUrl")
+
+
+class StoryBible(StrictModel):
+    id: str
+    project_id: str = Field(alias="projectId")
+    series_id: str | None = Field(default=None, alias="seriesId")  # 系列级真相（ADR-9）
+    version: int = Field(gt=0)
+    logline: str
+    genre: str
+    style: str
+    characters: list[Character]
+    locations: list[Location]
+    constraints: list[str]
+    approved_at: str | None = Field(default=None, alias="approvedAt")
+    superseded_by_id: str | None = Field(default=None, alias="supersededById")
+
+
+class Shot(StrictModel):
+    id: str
+    order: int = Field(ge=0)
+    duration_sec: float = Field(gt=0, alias="durationSec")
+    location_id: str | None = Field(default=None, alias="locationId")
+    character_ids: list[str] = Field(alias="characterIds")
+    visual_prompt: str = Field(alias="visualPrompt")
+    motion_prompt: str = Field(alias="motionPrompt")
+    audio_cue: str | None = Field(default=None, alias="audioCue")
+    dialogue: str | None = None
+    # 智能分镜结构化维度（非自由文本）
+    shot_size: ShotSize | None = Field(default=None, alias="shotSize")
+    camera_movement: CameraMovement | None = Field(default=None, alias="cameraMovement")
+    hook: HookType | None = None
+    emotion: str | None = None  # 本镜主导情绪标签
+    # ADR-2 追溯链 / ADR-3 逐镜门
+    source_shot_id: str | None = Field(default=None, alias="sourceShotId")
+    approved_keyframe_version_id: str | None = Field(default=None, alias="approvedKeyframeVersionId")
+
+
+class ShotList(StrictModel):
+    id: str
+    project_id: str = Field(alias="projectId")
+    bible_version_id: str = Field(alias="bibleVersionId")
+    version: int = Field(gt=0)
+    shots: list[Shot]
+
+
+class PanelShape(str, Enum):
+    rect = "rect"
+    tall = "tall"
+    wide = "wide"
+    circle = "circle"
+
+
+class MangaPanel(StrictModel):
+    id: str
+    order: int = Field(ge=0)
+    shape: PanelShape
+    visual_prompt: str = Field(alias="visualPrompt")
+    bubble_text: list[str] = Field(alias="bubbleText")
+    image_url: str | None = Field(default=None, alias="imageUrl")
+    approved_at: str | None = Field(default=None, alias="approvedAt")
+
+
+class MangaPage(StrictModel):
+    id: str
+    project_id: str = Field(alias="projectId")
+    index: int = Field(ge=0)
+    panels: list[MangaPanel]
+    layout_spec: dict[str, Any] = Field(alias="layoutSpec")
+
+
+class PanelScript(StrictModel):
+    id: str
+    project_id: str = Field(alias="projectId")
+    bible_version_id: str = Field(alias="bibleVersionId")
+    version: int = Field(gt=0)
+    reading_direction: str = Field(alias="readingDirection")  # ltr | rtl | vertical
+    page_size: str = Field(alias="pageSize")  # a4 | webtoon
+    pages: list[MangaPage]
+
+
+class SeriesStatus(str, Enum):
+    drafting = "drafting"
+    producing = "producing"
+    completed = "completed"
+    archived = "archived"
+
+
+class Series(StrictModel):
+    id: str
+    title: str
+    genre: str
+    style: str  # 全系列统一画风
+    status: SeriesStatus
+    created_at: str = Field(alias="createdAt")
+    updated_at: str = Field(alias="updatedAt")
+
+
+class EpisodeStatus(str, Enum):
+    outline = "outline"
+    scripted = "scripted"
+    producing = "producing"
+    completed = "completed"
+
+
+class Episode(StrictModel):
+    id: str
+    series_id: str = Field(alias="seriesId")
+    index: int = Field(ge=0)
+    title: str
+    synopsis: str
+    project_id: str = Field(alias="projectId")
+    status: EpisodeStatus
+
+
+class PropKind(str, Enum):
+    prop = "prop"
+    costume = "costume"
+    scene = "scene"
+    vehicle = "vehicle"
+    other = "other"
+
+
+class Prop(StrictModel):
+    id: str
+    series_id: str = Field(alias="seriesId")
+    kind: PropKind
+    name: str
+    description: str
+    reference_image_url: str | None = Field(default=None, alias="referenceImageUrl")
+    tags: list[str] = Field(default_factory=list)
+
+
+__all__ = [
+    "CameraMovement",
+    "Character",
+    "Episode",
+    "EpisodeStatus",
+    "HookType",
+    "Location",
+    "MangaPage",
+    "MangaPanel",
+    "PanelScript",
+    "PanelShape",
+    "PipelineKind",
+    "Prop",
+    "PropKind",
+    "Series",
+    "SeriesStatus",
+    "Shot",
+    "ShotList",
+    "ShotSize",
+    "StoryBible",
+]
