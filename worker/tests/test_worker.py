@@ -876,3 +876,56 @@ async def test_compose_video_with_srt_and_narration(tmp_path):
     assert len(result["narrationUrls"]) == 2  # 两句台词都配音
 
     await dispose_engine()
+
+
+# ---------- M4 动漫产线 ----------
+
+
+@pytest.mark.asyncio
+async def test_manga_generate_approve_compose(tmp_path):
+    """动漫产线：逐格生成 → 逐格确认 → 排版导出。"""
+    from app.db import init_engine, init_schema, dispose_engine
+    from app.config import Settings
+    from app.modules.spec.service import approve_spec, commit_spec
+    from app.modules.manga.service import approve_panel, compose_pages, generate_panels
+
+    settings = Settings(database_url=f"sqlite+aiosqlite:///{tmp_path / 'manga.db'}")
+    init_engine(settings)
+    await init_schema()
+
+    from app.models import VideoProject
+    async with get_session() as session:
+        session.add(VideoProject(id="p1", source_text="", status="DRAFTING", created_at="t", updated_at="t"))
+        await session.commit()
+
+    bible = {"id": "b1", "projectId": "p1", "version": 1, "logline": "x", "genre": "manga",
+             "style": "anime-clean", "characters": [], "locations": [], "constraints": []}
+    panel_script = {
+        "id": "ps1", "projectId": "p1", "bibleVersionId": "b1", "version": 1,
+        "readingDirection": "rtl", "pageSize": "a4",
+        "pages": [{
+            "id": "pg1", "projectId": "p1", "index": 0,
+            "panels": [
+                {"id": "mp1", "order": 0, "shape": "rect", "visualPrompt": "特写", "bubbleText": ["你好"]},
+                {"id": "mp2", "order": 1, "shape": "tall", "visualPrompt": "全景", "bubbleText": ["再见"]},
+            ],
+            "layoutSpec": {},
+        }],
+    }
+    spec = await commit_spec("p1", "manga", bible, panel_script=panel_script)
+    await approve_spec(spec.id)
+
+    panels = await generate_panels(spec.id)
+    assert len(panels) == 2
+    assert "anime-clean" in panels[0]["visualPrompt"]  # 风格注入
+
+    # 只确认第一个画格
+    await approve_panel(panels[0]["id"])
+
+    # 排版：只含已确认画格
+    result = await compose_pages(spec.id, format="pdf")
+    assert result["panelCount"] == 1
+    assert result["format"] == "pdf"
+    assert result["outputUrl"].endswith(".pdf")
+
+    await dispose_engine()

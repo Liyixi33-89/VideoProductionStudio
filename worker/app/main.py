@@ -51,6 +51,13 @@ from .modules.keyframe.service import (
 )
 from .modules.video.service import VideoError, generate_videos, list_videos
 from .modules.compose.service import ComposeError, compose_video
+from .modules.manga.service import (
+    MangaError,
+    approve_panel,
+    compose_pages,
+    generate_panels,
+    reject_panel,
+)
 
 
 @asynccontextmanager
@@ -234,6 +241,46 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             result = await compose_video(spec_id)
         except ComposeError as exc:
             return JSONResponse(status_code=409, content={"error": "COMPOSE_ERROR", "details": str(exc)})
+        return JSONResponse(status_code=201, content=result)
+
+    # ---------- M4 动漫产线 ----------
+
+    @app.post("/specs/{spec_id}/panels", status_code=201)
+    async def generate_panels_endpoint(spec_id: str) -> Response:
+        """逐格生成图片（FR-10A.2）。"""
+        try:
+            views = await generate_panels(spec_id)
+        except MangaError as exc:
+            return JSONResponse(status_code=409, content={"error": "MANGA_ERROR", "details": str(exc)})
+        return JSONResponse(status_code=201, content={"items": views})
+
+    @app.post("/panels/{panel_id}/approve", status_code=200)
+    async def approve_panel_endpoint(panel_id: str) -> Response:
+        """逐格强制确认：通过（FR-10A.3）。"""
+        try:
+            view = await approve_panel(panel_id)
+        except MangaError as exc:
+            return JSONResponse(status_code=409, content={"error": "MANGA_ERROR", "details": str(exc)})
+        return JSONResponse(status_code=200, content=view)
+
+    @app.post("/panels/{panel_id}/reject", status_code=200)
+    async def reject_panel_endpoint(panel_id: str, request: Request) -> Response:
+        """逐格强制确认：驳回（FR-10A.3）。"""
+        try:
+            payload = await request.json()
+            view = await reject_panel(panel_id, payload.get("reason", ""))
+        except MangaError as exc:
+            return JSONResponse(status_code=409, content={"error": "MANGA_ERROR", "details": str(exc)})
+        return JSONResponse(status_code=200, content=view)
+
+    @app.post("/specs/{spec_id}/compose-pages", status_code=201)
+    async def compose_pages_endpoint(spec_id: str, request: Request) -> Response:
+        """气泡排版 + 导出（FR-10A.4/10A.5）。"""
+        try:
+            payload = await request.json()
+            result = await compose_pages(spec_id, format=payload.get("format", "pdf"))
+        except MangaError as exc:
+            return JSONResponse(status_code=409, content={"error": "MANGA_ERROR", "details": str(exc)})
         return JSONResponse(status_code=201, content=result)
 
     @app.post("/protocols", status_code=201)
