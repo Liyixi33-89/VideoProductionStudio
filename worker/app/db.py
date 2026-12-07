@@ -55,30 +55,54 @@ async def init_schema() -> None:
 
 
 async def _apply_light_migrations(conn) -> None:
-    """幂等补列：检测缺列则 ALTER TABLE ADD COLUMN（仅 SQLite）。"""
+    """幂等补列：对比 ORM 模型与 DB 实际列，缺哪列补哪列（仅 SQLite）。
+
+    create_all 不会 ALTER 已有表，故老库演进需手动补新增列。
+    通用实现：遍历 Base.metadata.tables，用 PRAGMA table_info 找缺列，
+    按 SQLAlchemy 列类型映射 SQLite 类型执行 ALTER TABLE ADD COLUMN。
+    """
     from sqlalchemy import text
 
     url = str(_engine.url) if _engine is not None else ""
     if not url.startswith("sqlite"):
         return
 
-    migrations: dict[str, dict[str, str]] = {
-        "user_credentials": {
-            "encrypted_key": "VARCHAR",
-        },
-    }
+    from . import models  # noqa: F401
 
-    for table, columns in migrations.items():
-        # 读取现有列
+    for table in models.Base.metadata.sorted_tables:
+        table_name = table.name
+        # 读取 DB 现有列
         existing = set()
-        result = await conn.execute(text(f"PRAGMA table_info({table})"))
-        for row in result:
-            existing.add(row[1])  # name 是第 2 列
-        for col_name, col_type in columns.items():
-            if col_name not in existing:
-                await conn.execute(
-                    text(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_type}")
-                )
+        try:
+            result = await conn.execute(text(f"PRAGMA table_info({table_name})"))
+            for row in result:
+                existing.add(row[1])
+        except Exception:  # noqa: BLE001 - 表不存在时跳过（create_all 会先建）
+            continue
+
+        for column in table.columns:
+            if column.name in existing:
+                continue
+            col_type = _sqlite_type(column)
+            await conn.execute(
+                text(f"ALTER TABLE {table_name} ADD COLUMN {column.name} {col_type}")
+            )
+
+
+def _sqlite_type(column) -> str:
+    """把 SQLAlchemy 列类型映射成 SQLite ALTER 可用的类型名。"""
+    from sqlalchemy import Boolean, Integer, JSON, Text
+
+    col_type = column.type
+    if isinstance(col_type, Integer):
+        return "INTEGER"
+    if isinstance(col_type, Boolean):
+        return "BOOLEAN"
+    if isinstance(col_type, JSON):
+        return "JSON"
+    if isinstance(col_type, Text):
+        return "TEXT"
+    return "VARCHAR"
 
 
 async def dispose_engine() -> None:

@@ -71,6 +71,10 @@ export async function registerBusinessRoutes(
   // ---------- 角色资产 / 多语种译配 ----------
   app.post('/specs/:specId/characters/:characterId/reference-assets', proxy);
   app.get('/characters/:characterId/reference-assets', proxy);
+  // 迭代一 FR-14/17：妆造分离 / 一致性检测
+  app.post('/characters/:characterId/looks', proxy);
+  app.get('/characters/:characterId/looks', proxy);
+  app.post('/characters/:characterId/consistency', proxy);
   app.post('/specs/:id/translations', proxy);
   app.get('/specs/:id/translations', proxy);
   app.get('/specs/:id/translations/:language', proxy);
@@ -96,4 +100,12 @@ export async function registerBusinessRoutes(
   // ---------- 真实排版渲染 ----------
   app.post('/render/layout', proxy);
   app.get('/styles', proxy);
+
+  // ---------- 迭代一 I2~I4：质检 / 分段导出 / 缓存 / 内容安全 ----------
+  app.post('/quality/check', proxy);
+  app.post('/render/layout/segments', proxy);
+  app.post('/cache/lookup', proxy);
+  app.post('/cache/put', proxy);
+  app.delete('/cache/:cacheKey', proxy);
+  app.post('/moderation/check', proxy);
 }
