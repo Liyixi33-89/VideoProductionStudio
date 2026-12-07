@@ -2392,3 +2392,88 @@ async def test_adaptation_end_to_end(tmp_path):
     assert no_change["regeneration"] is None
 
     await dispose_engine()
+
+
+# ---------- 迭代一 FR-14 妆造分离 + FR-17 一致性检测 ----------
+
+
+@pytest.mark.asyncio
+async def test_character_look_versioning(tmp_path):
+    """FR-14：创建妆造版本递增，旧版标 superseded，身份特征不动。"""
+    from app.db import init_engine, init_schema, dispose_engine
+    from app.config import Settings
+    from app.modules.character.service import create_look, list_looks
+
+    settings = Settings(database_url=f"sqlite+aiosqlite:///{tmp_path / 'look.db'}")
+    init_engine(settings)
+    await init_schema()
+
+    v1 = await create_look("char-1", {
+        "version": 1,
+        "outfit": "黑色风衣",
+        "makeup": "日常妆",
+        "hairstyle": "黑长发",
+        "accessories": ["银色耳钉"],
+    })
+    v2 = await create_look("char-1", {
+        "version": 2,
+        "outfit": "宴会礼服",
+        "makeup": "宴会妆",
+    })
+
+    assert v1["version"] == 1
+    assert v2["version"] == 2
+    assert v2["outfit"] == "宴会礼服"
+
+    looks = await list_looks("char-1")
+    assert len(looks) == 2
+    # 旧版被 superseded
+    v1_view = next(l for l in looks if l["version"] == 1)
+    assert v1_view["supersededById"] == v2["id"]
+
+    await dispose_engine()
+
+
+@pytest.mark.asyncio
+async def test_character_consistency_detects_drift(tmp_path):
+    """FR-17：一致性检测在锚点缺失时返回漂移。"""
+    from app.db import init_engine, init_schema, dispose_engine
+    from app.config import Settings
+    from app.modules.character.service import check_character_consistency
+    from app.models import CharacterAsset
+
+    settings = Settings(database_url=f"sqlite+aiosqlite:///{tmp_path / 'consist.db'}")
+    init_engine(settings)
+    await init_schema()
+
+    from app.db import get_session
+    async with get_session() as session:
+        # 一个 prompt 不含 identity 字段的资产（漂移信号）
+        session.add(CharacterAsset(
+            id="asset-1",
+            character_id="char-1",
+            kind="identity_board",
+            version=1,
+            prompt="a generic board without identity anchors",
+            ref_images=[],
+            image_url=None,
+            protocol_id="mock",
+            model_id="mock",
+            superseded_by_id=None,
+            created_at="t",
+        ))
+        await session.commit()
+
+    identity = {
+        "faceShape": "oval",
+        "features": "big eyes",
+        "eyeColor": "amber",
+        "skinTone": "fair",
+    }
+    result = await check_character_consistency("char-1", identity, ["asset-1"])
+    assert result["checkedAssetIds"] == ["asset-1"]
+    # faceShape/eyeColor/skinTone 都不在 prompt 中 → 有漂移
+    assert len(result["driftPositions"]) > 0
+    assert result["consistent"] is False
+
+    await dispose_engine()

@@ -14,8 +14,9 @@ from sqlalchemy import select
 
 from ...contracts.production import ProviderRole
 from ...contracts.protocols import ImageGenerationRequest
+from ...contracts.spec import CharacterLook as CharacterLookContract
 from ...db import get_session
-from ...models import CharacterAsset, SpecVersion
+from ...models import CharacterAsset, CharacterLook, SpecVersion
 from ..protocols.resolver import get_port, port_model_id, port_provider_id, wait_for_job
 from ..style.presets import negative_prompt_for, prompt_prefix_for
 
@@ -224,4 +225,138 @@ def _asset_to_view(row: CharacterAsset) -> dict:
         "imageUrl": row.image_url,
         "supersededById": row.superseded_by_id,
         "createdAt": row.created_at,
+    }
+
+
+# ============ 迭代一 FR-14 妆造管理 + FR-17 一致性检测 ============
+
+
+class CharacterError(ValueError):
+    """角色妆造/一致性操作失败。"""
+
+
+async def create_look(character_id: str, payload: dict) -> dict:
+    """FR-14：为角色创建一套妆造（version 递增，旧版标 superseded）。"""
+    # id/version 由服务端生成，先占位校验其余业务字段
+    look = CharacterLookContract.model_validate({
+        "id": "placeholder",
+        "version": 1,
+        **payload,
+        "characterId": character_id,
+    })
+
+    async with get_session() as session:
+        max_version = await session.scalar(
+            select(CharacterLook.version)
+            .where(CharacterLook.character_id == character_id)
+            .order_by(CharacterLook.version.desc())
+            .limit(1)
+        )
+        next_version = (max_version or 0) + 1
+
+        old_rows = (
+            await session.execute(
+                select(CharacterLook)
+                .where(
+                    CharacterLook.character_id == character_id,
+                    CharacterLook.superseded_by_id.is_(None),
+                )
+            )
+        ).scalars().all()
+
+        new_id = f"{character_id}:look:{next_version}"
+        for old in old_rows:
+            old.superseded_by_id = new_id
+
+        row = CharacterLook(
+            id=new_id,
+            character_id=character_id,
+            version=next_version,
+            outfit=look.outfit,
+            makeup=look.makeup,
+            hairstyle=look.hairstyle,
+            accessories=look.accessories,
+            episode_range=look.episode_range,
+            reference_image_url=look.reference_image_url,
+            superseded_by_id=None,
+            created_at=_now(),
+        )
+        session.add(row)
+        await session.commit()
+        return _look_to_view(row)
+
+
+async def list_looks(character_id: str) -> list[dict]:
+    """FR-14：列出一个角色的全部妆造（版本降序）。"""
+    async with get_session() as session:
+        rows = (
+            await session.execute(
+                select(CharacterLook)
+                .where(CharacterLook.character_id == character_id)
+                .order_by(CharacterLook.version.desc())
+            )
+        ).scalars().all()
+        return [_look_to_view(r) for r in rows]
+
+
+def _look_to_view(row: CharacterLook) -> dict:
+    return {
+        "id": row.id,
+        "characterId": row.character_id,
+        "version": row.version,
+        "outfit": row.outfit,
+        "makeup": row.makeup,
+        "hairstyle": row.hairstyle,
+        "accessories": row.accessories,
+        "episodeRange": row.episode_range,
+        "referenceImageUrl": row.reference_image_url,
+        "supersededById": row.superseded_by_id,
+        "createdAt": row.created_at,
+    }
+
+
+async def check_character_consistency(
+    character_id: str,
+    identity_profile: dict | None,
+    asset_ids: list[str],
+) -> dict:
+    """FR-17：对同一角色的多张产物做锚点比对（只读，不改写任何产物）。
+
+    identity_profile 来自规格快照（固定身份特征）；asset_ids 为待检测的资产。
+    当前为规则级锚点比对；真实相似度计算待视觉模型接入后替换，契约与链路不变。
+    """
+    if not identity_profile:
+        raise CharacterError(f"character '{character_id}' has no identityProfile")
+
+    async with get_session() as session:
+        assets = (
+            await session.execute(
+                select(CharacterAsset).where(CharacterAsset.id.in_(asset_ids))
+            )
+        ).scalars().all()
+
+    drift_positions: list[dict] = []
+    checked = len(assets)
+
+    for asset in assets:
+        prompt = (asset.prompt or "").lower()
+        for key in ["faceShape", "eyeColor", "skinTone"]:
+            value = str(identity_profile.get(key, "")).lower()
+            if value and value not in prompt:
+                drift_positions.append({
+                    "assetId": asset.id,
+                    "field": key,
+                    "expected": value,
+                    "found": False,
+                })
+
+    similarity = 1.0 if not drift_positions else max(0.0, 1.0 - len(drift_positions) / max(checked, 1))
+    return {
+        "characterId": character_id,
+        "checkedAssetIds": [a.id for a in assets],
+        "similarity": round(similarity, 4),
+        "driftPositions": drift_positions,
+        "threshold": 0.85,
+        "consistent": similarity >= 0.85,
+        "checkedAt": _now(),
     }

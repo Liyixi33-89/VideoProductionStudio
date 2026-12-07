@@ -48,6 +48,17 @@ class HookType(str, Enum):
     none = "none"
 
 
+class IdentityProfile(StrictModel):
+    """FR-14 固定身份特征：换妆造不可改。"""
+
+    face_shape: str = Field(alias="faceShape")
+    features: str  # 五官描述
+    eye_color: str = Field(alias="eyeColor")
+    skin_tone: str = Field(alias="skinTone")
+    marks: list[str] = Field(default_factory=list)  # 痣/疤痕等标志
+    voice: str | None = None
+
+
 class Character(StrictModel):
     id: str
     name: str
@@ -57,6 +68,22 @@ class Character(StrictModel):
     reference_image_url: str | None = Field(default=None, alias="referenceImageUrl")
     voice_id: str | None = Field(default=None, alias="voiceId")
     emotion_tags: list[str] | None = Field(default=None, alias="emotionTags")
+    identity_profile: IdentityProfile | None = Field(default=None, alias="identityProfile")
+
+
+class CharacterLook(StrictModel):
+    """FR-14 角色妆造：与身份特征分离的可变外观，换妆造不重建角色。"""
+
+    id: str
+    character_id: str = Field(alias="characterId")
+    version: int = Field(gt=0)
+    outfit: str
+    makeup: str | None = None
+    hairstyle: str | None = None
+    accessories: list[str] = Field(default_factory=list)
+    episode_range: str | None = Field(default=None, alias="episodeRange")
+    reference_image_url: str | None = Field(default=None, alias="referenceImageUrl")
+    superseded_by_id: str | None = Field(default=None, alias="supersededById")
 
 
 class Location(StrictModel):
@@ -251,9 +278,11 @@ class VisualStyle(StrictModel):
 __all__ = [
     "CameraMovement",
     "Character",
+    "CharacterLook",
     "Episode",
     "EpisodeStatus",
     "HookType",
+    "IdentityProfile",
     "Location",
     "MangaPage",
     "MangaPanel",

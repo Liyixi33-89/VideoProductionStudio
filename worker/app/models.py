@@ -235,6 +235,31 @@ class RenderJob(Base):
     created_at: Mapped[str] = mapped_column(String)
 
 
+class CharacterLook(Base):
+    """FR-14 角色妆造：与身份特征分离的可变外观，换妆造不重建角色。
+
+    版本化沿用「新建 + 旧记录标 superseded」；identity 在 Character.identity_profile（规格快照内），
+    妆造变化不触碰身份特征。
+    """
+
+    __tablename__ = "character_looks"
+    __table_args__ = (
+        UniqueConstraint("character_id", "version", name="uq_character_look_version"),
+    )
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    character_id: Mapped[str] = mapped_column(String)
+    version: Mapped[int] = mapped_column(Integer)
+    outfit: Mapped[str] = mapped_column(Text)
+    makeup: Mapped[str | None] = mapped_column(Text, nullable=True)
+    hairstyle: Mapped[str | None] = mapped_column(Text, nullable=True)
+    accessories: Mapped[list] = mapped_column(JSON, default=list)
+    episode_range: Mapped[str | None] = mapped_column(String, nullable=True)
+    reference_image_url: Mapped[str | None] = mapped_column(String, nullable=True)
+    superseded_by_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[str] = mapped_column(String)
+
+
 class CharacterAsset(Base):
     """角色视觉资产：身份板 / 三视图 / 表情表（跨格、跨集复用的锚点）。
 

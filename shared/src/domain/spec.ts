@@ -44,7 +44,33 @@ export const CharacterSchema = z.object({
   voiceId: z.string().nullable().optional(), // 固定声线（P0 基础 TTS）
   // 情绪标签（可变项）：为台词配音与表情生成提供结构化输入
   emotionTags: z.array(z.string()).optional(),
+  // FR-14 妆造分离：固定身份特征（换妆造不可改）
+  identityProfile: z
+    .object({
+      faceShape: z.string(),
+      features: z.string(), // 五官描述
+      eyeColor: z.string(),
+      skinTone: z.string(),
+      marks: z.array(z.string()).optional(), // 痣/疤痕等标志
+      voice: z.string().optional(),
+    })
+    .optional(),
 });
+
+/** FR-14 角色妆造：与身份特征分离的可变外观，换妆造不重建角色 */
+export const CharacterLookSchema = z.object({
+  id: z.string(),
+  characterId: z.string(),
+  version: z.number().int().positive(),
+  outfit: z.string(), // 服装
+  makeup: z.string().optional(), // 妆容
+  hairstyle: z.string().optional(), // 发型
+  accessories: z.array(z.string()).optional(), // 配饰
+  episodeRange: z.string().nullable().optional(), // 对应剧情阶段
+  referenceImageUrl: z.string().nullable().optional(),
+  supersededById: z.string().nullable().optional(),
+});
+export type CharacterLook = z.infer<typeof CharacterLookSchema>;
 
 export const LocationSchema = z.object({
   id: z.string(),

@@ -77,7 +77,11 @@ from .modules.credential.service import (
 )
 from .modules.character.service import (
     CharacterAssetError,
+    CharacterError,
+    check_character_consistency,
+    create_look,
     generate_reference_asset,
+    list_looks,
     list_reference_assets,
 )
 from .modules.translation.service import (
@@ -333,6 +337,36 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/characters/{character_id}/reference-assets")
     async def list_reference_assets_endpoint(character_id: str) -> dict[str, object]:
         return {"items": await list_reference_assets(character_id)}
+
+    # ---------- 迭代一 FR-14 妆造管理 + FR-17 一致性检测 ----------
+
+    @app.post("/characters/{character_id}/looks", status_code=201)
+    async def create_look_endpoint(character_id: str, request: Request) -> Response:
+        """FR-14：为角色创建一套妆造（版本递增，旧版 superseded）。"""
+        try:
+            payload = await request.json()
+            view = await create_look(character_id, payload)
+        except Exception as exc:  # noqa: BLE001 - Pydantic 校验失败统一回 422
+            return JSONResponse(status_code=422, content={"error": "INVALID_LOOK", "details": str(exc)})
+        return JSONResponse(status_code=201, content=view)
+
+    @app.get("/characters/{character_id}/looks")
+    async def list_looks_endpoint(character_id: str) -> dict[str, object]:
+        return {"items": await list_looks(character_id)}
+
+    @app.post("/characters/{character_id}/consistency", status_code=200)
+    async def check_consistency_endpoint(character_id: str, request: Request) -> Response:
+        """FR-17：对同一角色多产物做锚点比对（只读）。"""
+        try:
+            payload = await request.json()
+            view = await check_character_consistency(
+                character_id,
+                payload.get("identityProfile"),
+                payload.get("assetIds", []),
+            )
+        except CharacterError as exc:
+            return JSONResponse(status_code=422, content={"error": "CONSISTENCY_ERROR", "details": str(exc)})
+        return JSONResponse(status_code=200, content=view)
 
     # ---------- 多语种译配（FR-12.5，P2 可选） ----------
 
