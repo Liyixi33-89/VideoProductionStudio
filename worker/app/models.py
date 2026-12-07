@@ -402,5 +402,21 @@ class Prop(Base):
     created_at: Mapped[str] = mapped_column(String)
 
 
+class GenerationCache(Base):
+    """FR-20 生成缓存：命中不扣费。cacheKey = hash(prompt+refImages+params+model)。"""
+
+    __tablename__ = "generation_cache"
+    __table_args__ = (
+        UniqueConstraint("cache_key", name="uq_generation_cache_key"),
+    )
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    cache_key: Mapped[str] = mapped_column(String)
+    asset_url: Mapped[str | None] = mapped_column(String, nullable=True)
+    hit_count: Mapped[int] = mapped_column(Integer, default=0)
+    expires_at: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[str] = mapped_column(String)
+
+
 # 避免未使用导入告警（Boolean / Text 等由列定义直接引用）
 _ = (Boolean, Text)

@@ -2601,3 +2601,50 @@ def test_render_layout_segments(tmp_path):
     # 每段 outputUrl 是真实 file:// PNG
     for seg in result["segments"]:
         assert seg["outputUrl"].startswith("file://")
+
+
+# ---------- 迭代一 I4：缓存 / 任务状态 / 内容安全 ----------
+
+
+def test_job_status_includes_queued_and_retrying():
+    """FR-21：JobStatus 枚举含 queued/retrying。"""
+    from app.contracts.protocols import JobStatus
+
+    assert JobStatus("queued") is JobStatus.queued
+    assert JobStatus("retrying") is JobStatus.retrying
+
+
+@pytest.mark.asyncio
+async def test_generation_cache_hit_increments(tmp_path):
+    """FR-20：缓存命中递增 hitCount，未命中返回 None。"""
+    from app.db import init_engine, init_schema, dispose_engine
+    from app.config import Settings
+    from app.modules.cache.service import compute_cache_key, lookup_cache, put_cache
+
+    settings = Settings(database_url=f"sqlite+aiosqlite:///{tmp_path / 'cache.db'}")
+    init_engine(settings)
+    await init_schema()
+
+    key = compute_cache_key("a cat", ["ref1"], {"aspectRatio": "16:9"}, "model-x")
+    assert await lookup_cache(key) is None
+
+    await put_cache(key, "file:///asset/cat.png")
+    hit1 = await lookup_cache(key)
+    assert hit1 is not None
+    assert hit1["assetUrl"] == "file:///asset/cat.png"
+    assert hit1["hitCount"] == 1
+
+    hit2 = await lookup_cache(key)
+    assert hit2["hitCount"] == 2
+
+    await dispose_engine()
+
+
+def test_moderation_blocks_violation():
+    """FR-22：内容安全拦截违规文本。"""
+    from app.modules.moderation.service import moderate_text
+
+    assert moderate_text("一个正常的故事").passed is True
+    result = moderate_text("包含暴力和血腥的内容")
+    assert result.passed is False
+    assert result.reason == "violence"

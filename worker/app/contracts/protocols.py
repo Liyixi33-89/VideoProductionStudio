@@ -136,7 +136,9 @@ class InpaintRequest(StrictModel):
 
 class JobStatus(str, Enum):
     pending = "pending"
+    queued = "queued"  # FR-21：排队中（供应商限流等）
     running = "running"
+    retrying = "retrying"  # FR-21：重试中
     done = "done"
     failed = "failed"
     cancelled = "cancelled"

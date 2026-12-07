@@ -93,6 +93,8 @@ from .modules.translation.service import (
 from .modules.render.service import render_layout, render_layout_segments
 from .modules.quality.service import check_quality
 from .contracts.quality import QualityCheckInput
+from .modules.cache.service import compute_cache_key, invalidate_cache, lookup_cache, put_cache
+from .modules.moderation.service import moderate_text
 from .modules.adaptation.service import (
     AdaptationError,
     adapt_panel,
@@ -917,6 +919,49 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """迭代一 FR-18 长图分段导出：按每段 6 个画格切片，边界不切气泡。"""
         result = render_layout_segments(req, settings.render_output_dir, panels_per_segment=6)
         return result
+
+    # ---------- 迭代一 I4：缓存 / 任务状态 / 内容安全 ----------
+
+    @app.post("/cache/lookup", status_code=200)
+    async def cache_lookup_endpoint(request: Request) -> Response:
+        """FR-20 生成缓存：命中返回既有产物，未命中返回 miss。"""
+        payload = await request.json()
+        cache_key = payload.get("cacheKey") or compute_cache_key(
+            payload.get("prompt", ""),
+            payload.get("refImages", []),
+            payload.get("params", {}),
+            payload.get("model", ""),
+        )
+        hit = await lookup_cache(cache_key)
+        if hit is None:
+            return JSONResponse(status_code=200, content={"hit": False, "cacheKey": cache_key})
+        return JSONResponse(status_code=200, content={"hit": True, **hit})
+
+    @app.post("/cache/put", status_code=201)
+    async def cache_put_endpoint(request: Request) -> Response:
+        """FR-20：写入缓存。"""
+        payload = await request.json()
+        cache_key = payload.get("cacheKey") or compute_cache_key(
+            payload.get("prompt", ""),
+            payload.get("refImages", []),
+            payload.get("params", {}),
+            payload.get("model", ""),
+        )
+        view = await put_cache(cache_key, payload.get("assetUrl", ""), payload.get("expiresAt"))
+        return JSONResponse(status_code=201, content=view)
+
+    @app.delete("/cache/{cache_key}", status_code=204)
+    async def cache_invalidate_endpoint(cache_key: str) -> Response:
+        """FR-20：手动失效缓存。"""
+        ok = await invalidate_cache(cache_key)
+        return Response(status_code=204 if ok else 404)
+
+    @app.post("/moderation/check", status_code=200)
+    async def moderation_check_endpoint(request: Request) -> Response:
+        """FR-22 内容安全：违规拦截。"""
+        payload = await request.json()
+        result = moderate_text(payload.get("text", ""))
+        return JSONResponse(status_code=200, content=result.model_dump(mode="json"))
 
     @app.get("/mock/jobs/{job_id}")
     async def poll_job(job_id: str) -> Response:

@@ -39,7 +39,7 @@ export const RenderJobSchema = z.object({
   id: z.string(),
   projectId: z.string(),
   kind: z.enum(['video', 'manga']),
-  status: z.enum(['pending', 'running', 'done', 'failed']),
+  status: z.enum(['pending', 'queued', 'running', 'retrying', 'done', 'failed', 'cancelled']),
   outputUrl: z.string().nullable(),
 });
 

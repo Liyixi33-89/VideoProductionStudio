@@ -114,7 +114,7 @@ export type InpaintRequest = z.infer<typeof InpaintRequestSchema>;
 
 // ---------- 作业状态 ----------
 
-export const JobStatusSchema = z.enum(['pending', 'running', 'done', 'failed', 'cancelled']);
+export const JobStatusSchema = z.enum(['pending', 'queued', 'running', 'retrying', 'done', 'failed', 'cancelled']);
 
 export const GenerationJobSchema = z.object({
   jobId: z.string(),
