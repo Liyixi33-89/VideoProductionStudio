@@ -91,6 +91,8 @@ from .modules.translation.service import (
     list_translations,
 )
 from .modules.render.service import render_layout
+from .modules.quality.service import check_quality
+from .contracts.quality import QualityCheckInput
 from .modules.adaptation.service import (
     AdaptationError,
     adapt_panel,
@@ -903,6 +905,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """真实 Pillow 排版：绘制气泡/文本框/特效并写出 PNG/PDF。"""
         result = render_layout(req, settings.render_output_dir)
         return result.model_dump(mode="json", by_alias=True)
+
+    @app.post("/quality/check", status_code=200)
+    async def quality_check_endpoint(req: QualityCheckInput) -> dict[str, object]:
+        """迭代一 FR-16 质量检测：图片/视频/长图三维规则级质检 + 评分。"""
+        report = check_quality(req)
+        return report.model_dump(mode="json", by_alias=True)
 
     @app.get("/mock/jobs/{job_id}")
     async def poll_job(job_id: str) -> Response:

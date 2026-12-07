@@ -2477,3 +2477,70 @@ async def test_character_consistency_detects_drift(tmp_path):
     assert result["consistent"] is False
 
     await dispose_engine()
+
+
+# ---------- 迭代一 FR-16 质量检测 ----------
+
+
+def test_quality_image_detects_garbled_and_blur():
+    """图片质检：乱码 + 模糊被检出，评分下降，建议重做。"""
+    from app.contracts.quality import QualityCheckInput, QualityKind
+    from app.modules.quality.service import check_quality
+
+    report = check_quality(QualityCheckInput(
+        assetId="img-1",
+        kind=QualityKind.image,
+        prompt="画面存在乱码，且有点模糊",
+    ))
+    assert report.score < 0.6
+    assert report.redo_suggested is True
+    cats = {i.category for i in report.issues}
+    assert "garbled" in cats
+    assert "blur" in cats
+
+
+def test_quality_video_black_frame():
+    """视频质检：黑帧检出。"""
+    from app.contracts.quality import QualityCheckInput, QualityKind
+    from app.modules.quality.service import check_quality
+
+    report = check_quality(QualityCheckInput(
+        assetId="vid-1",
+        kind=QualityKind.video,
+        blackFrames=True,
+        durationSec=3.0,
+    ))
+    assert any(i.category == "black_frame" for i in report.issues)
+    assert report.redo_suggested is True
+
+
+def test_quality_long_image_panel_order_and_bubble():
+    """长图质检：画格顺序错误 + 气泡溢出检出。"""
+    from app.contracts.quality import QualityCheckInput, QualityKind
+    from app.modules.quality.service import check_quality
+
+    report = check_quality(QualityCheckInput(
+        assetId="long-1",
+        kind=QualityKind.long_image,
+        panelOrderOk=False,
+        bubbleOverflow=True,
+        panelCount=5,
+    ))
+    cats = {i.category for i in report.issues}
+    assert "panel_order" in cats
+    assert "bubble_overflow" in cats
+
+
+def test_quality_clean_passes():
+    """无问题的资产得分高，不建议重做。"""
+    from app.contracts.quality import QualityCheckInput, QualityKind
+    from app.modules.quality.service import check_quality
+
+    report = check_quality(QualityCheckInput(
+        assetId="img-2",
+        kind=QualityKind.image,
+        prompt="a clean beautiful character portrait",
+    ))
+    assert report.score == 1.0
+    assert report.redo_suggested is False
+    assert report.issues == []
