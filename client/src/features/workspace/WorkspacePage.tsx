@@ -90,6 +90,8 @@ export function WorkspacePage() {
           <Link to="/settings" className="text-primary hover:underline">设置</Link>
           <Link to="/runs" className="text-primary hover:underline">运行记录</Link>
           <Link to="/series" className="text-primary hover:underline">系列化生产</Link>
+          <Link to="/characters" className="text-primary hover:underline">角色妆造</Link>
+          <Link to="/tools" className="text-primary hover:underline">工具</Link>
         </nav>
       </header>
 

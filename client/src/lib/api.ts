@@ -22,6 +22,159 @@ export interface GenerateSpecResponse {
   panelScript?: Record<string, unknown>;
 }
 
+// ---------- 关键帧 / 视频 / 合成 ----------
+
+export interface KeyframeView {
+  id: string;
+  shotId: string;
+  version: number;
+  prompt: string;
+  negativePrompt: string | null;
+  refImages: string[];
+  url: string;
+  qcResult: string;
+  approvedAt: string | null;
+  supersededById: string | null;
+  createdAt: string;
+}
+
+export interface VideoClipView {
+  id: string;
+  shotId: string;
+  keyframeId: string;
+  version: number;
+  url: string;
+  durationSec: number;
+  qcResult: string;
+  createdAt: string;
+}
+
+export interface ComposeResultView {
+  renderJobId: string;
+  outputUrl: string;
+  srt?: string;
+  narrationUrls?: string[];
+  language?: string | null;
+  translationId?: string | null;
+  srtPath?: string | null;
+  degradeReason?: string | null;
+}
+
+// ---------- 动漫画格 / 排版 ----------
+
+export interface MangaPanelView {
+  id: string;
+  pageId: string;
+  order: number;
+  shape: string;
+  visualPrompt: string;
+  bubbleText: string[] | null;
+  shotSize?: string | null;
+  hook?: string | null;
+  negativePrompt?: string | null;
+  bubbleType?: string | null;
+  bubblePosition?: Record<string, number> | null;
+  layoutHint?: Record<string, unknown> | null;
+  refImages: string[];
+  locationId?: string | null;
+  control?: Record<string, unknown> | null;
+  effects?: unknown[];
+  imageUrl: string | null;
+  regenerateMode?: string | null;
+  degradeReason?: string | null;
+  approvedAt: string | null;
+}
+
+export interface ComposePagesResultView {
+  renderJobId: string;
+  outputUrl: string;
+  format: string;
+  panelCount: number;
+  effectsApplied: string[];
+  textBoxesApplied: string[];
+  language?: string | null;
+  translationId?: string | null;
+}
+
+// ---------- 妆造 / 一致性 ----------
+
+export interface CharacterLookView {
+  id: string;
+  characterId: string;
+  version: number;
+  outfit: string;
+  makeup: string;
+  hairstyle: string;
+  accessories: string[];
+  episodeRange?: string | null;
+  referenceImageUrl?: string | null;
+  supersededById?: string | null;
+  createdAt: string;
+}
+
+export interface CharacterConsistencyView {
+  characterId: string;
+  checkedAssetIds: string[];
+  similarity: number;
+  driftPositions: Array<{ assetId: string; field: string; expected: string; found: boolean }>;
+  threshold: number;
+  consistent: boolean;
+  checkedAt: string;
+}
+
+// ---------- 多语种译配 ----------
+
+export interface TranslationView {
+  id: string;
+  specId: string;
+  kind: string;
+  language: string;
+  sourceLanguage: string;
+  shots: Record<string, string>;
+  panels: Record<string, string[]>;
+  createdAt: string;
+}
+
+// ---------- 质检 / 内容安全 / 缓存 ----------
+
+export interface QualityReportView {
+  assetId: string;
+  kind: 'image' | 'video' | 'long_image';
+  score: number;
+  issues: Array<{ category: string; location: string | null; severity: string; message: string; suggestion: string | null }>;
+  redoSuggested: boolean;
+  threshold: number;
+  modelVersion: string | null;
+  checkedAt: string;
+}
+
+export interface ModerationResultView {
+  passed: boolean;
+  reason: string | null;
+  source: string;
+}
+
+export interface CacheEntryView {
+  id: string;
+  cacheKey: string;
+  assetUrl: string | null;
+  hitCount: number;
+  expiresAt: string | null;
+  createdAt: string;
+}
+
+// ---------- 媒体引擎 ----------
+
+export interface MediaResultView {
+  outputUrl: string;
+  [key: string]: unknown;
+}
+
+export interface ProductionPlanView {
+  mode: string;
+  [key: string]: unknown;
+}
+
 // ---------- M5 自定义模式：协议 / provider 配置 ----------
 
 export type ProtocolMode = 'builtin' | 'custom';
@@ -433,5 +586,168 @@ export const api = {
     request<{ items: BatchResult[] }>(`/series/${encodeURIComponent(seriesId)}/batch`, {
       method: 'POST',
       body: jsonBody({ action, aspectRatio }),
+    }),
+
+  // ---------- 关键帧（M2） ----------
+  generateKeyframes: (specId: string) =>
+    request<{ items: KeyframeView[] }>(`/specs/${encodeURIComponent(specId)}/keyframes`, {
+      method: 'POST',
+    }),
+
+  regenerateKeyframe: (keyframeId: string) =>
+    request<KeyframeView>(`/keyframes/${encodeURIComponent(keyframeId)}/regenerate`, { method: 'POST' }),
+
+  approveKeyframe: (keyframeId: string) =>
+    request<KeyframeView>(`/keyframes/${encodeURIComponent(keyframeId)}/approve`, { method: 'POST' }),
+
+  rejectKeyframe: (keyframeId: string, reason: string) =>
+    request<KeyframeView>(`/keyframes/${encodeURIComponent(keyframeId)}/reject`, {
+      method: 'POST',
+      body: jsonBody({ reason }),
+    }),
+
+  // ---------- 视频（M3） ----------
+  generateVideos: (specId: string) =>
+    request<{ items: VideoClipView[] }>(`/specs/${encodeURIComponent(specId)}/videos`, {
+      method: 'POST',
+    }),
+
+  listVideos: (specId: string) =>
+    request<{ items: VideoClipView[] }>(`/specs/${encodeURIComponent(specId)}/videos`),
+
+  // ---------- 合成（M4） ----------
+  composeVideo: (specId: string, language?: string) =>
+    request<ComposeResultView>(`/specs/${encodeURIComponent(specId)}/compose`, {
+      method: 'POST',
+      body: jsonBody({ language }),
+    }),
+
+  // ---------- 动漫画格（M4） ----------
+  generatePanels: (specId: string, protocolId?: string) =>
+    request<{ items: MangaPanelView[] }>(`/specs/${encodeURIComponent(specId)}/panels`, {
+      method: 'POST',
+      body: jsonBody({ protocolId }),
+    }),
+
+  approvePanel: (panelId: string) =>
+    request<MangaPanelView>(`/panels/${encodeURIComponent(panelId)}/approve`, { method: 'POST' }),
+
+  rejectPanel: (panelId: string, reason: string) =>
+    request<MangaPanelView>(`/panels/${encodeURIComponent(panelId)}/reject`, {
+      method: 'POST',
+      body: jsonBody({ reason }),
+    }),
+
+  regeneratePanel: (panelId: string, opts?: { maskImageUrl?: string; maskMode?: string; protocolId?: string }) =>
+    request<MangaPanelView>(`/panels/${encodeURIComponent(panelId)}/regenerate`, {
+      method: 'POST',
+      body: jsonBody(opts ?? {}),
+    }),
+
+  adaptPanel: (panelId: string, payload?: { observations?: unknown[]; directives?: unknown[]; maskImageUrl?: string; protocolId?: string }) =>
+    request<Record<string, unknown>>(`/panels/${encodeURIComponent(panelId)}/adapt`, {
+      method: 'POST',
+      body: jsonBody(payload ?? {}),
+    }),
+
+  listAdaptations: (panelId: string) =>
+    request<{ items: Record<string, unknown>[] }>(`/panels/${encodeURIComponent(panelId)}/adaptations`),
+
+  composePages: (specId: string, format: 'pdf' | 'png' = 'pdf', language?: string) =>
+    request<ComposePagesResultView>(`/specs/${encodeURIComponent(specId)}/compose-pages`, {
+      method: 'POST',
+      body: jsonBody({ format, language }),
+    }),
+
+  // ---------- 角色视觉资产（FR-12.5） ----------
+  generateReferenceAsset: (specId: string, characterId: string, kind = 'identity_board', style?: string) =>
+    request<Record<string, unknown>>(
+      `/specs/${encodeURIComponent(specId)}/characters/${encodeURIComponent(characterId)}/reference-assets`,
+      { method: 'POST', body: jsonBody({ kind, style }) },
+    ),
+
+  listReferenceAssets: (characterId: string) =>
+    request<{ items: Record<string, unknown>[] }>(`/characters/${encodeURIComponent(characterId)}/reference-assets`),
+
+  // ---------- 妆造 / 一致性（迭代一 FR-14/17） ----------
+  createLook: (characterId: string, payload: Record<string, unknown>) =>
+    request<CharacterLookView>(`/characters/${encodeURIComponent(characterId)}/looks`, {
+      method: 'POST',
+      body: jsonBody(payload),
+    }),
+
+  listLooks: (characterId: string) =>
+    request<{ items: CharacterLookView[] }>(`/characters/${encodeURIComponent(characterId)}/looks`),
+
+  checkCharacterConsistency: (characterId: string, identityProfile: Record<string, unknown>, assetIds: string[]) =>
+    request<CharacterConsistencyView>(`/characters/${encodeURIComponent(characterId)}/consistency`, {
+      method: 'POST',
+      body: jsonBody({ identityProfile, assetIds }),
+    }),
+
+  // ---------- 多语种译配（FR-12.5） ----------
+  generateTranslations: (specId: string, language = 'en', sourceLanguage = 'zh') =>
+    request<TranslationView>(`/specs/${encodeURIComponent(specId)}/translations`, {
+      method: 'POST',
+      body: jsonBody({ language, sourceLanguage }),
+    }),
+
+  listTranslations: (specId: string) =>
+    request<{ items: TranslationView[] }>(`/specs/${encodeURIComponent(specId)}/translations`),
+
+  getTranslation: (specId: string, language: string) =>
+    request<TranslationView>(`/specs/${encodeURIComponent(specId)}/translations/${encodeURIComponent(language)}`),
+
+  // ---------- 质检 / 内容安全 / 缓存（迭代一 I2~I4） ----------
+  checkQuality: (payload: Record<string, unknown>) =>
+    request<QualityReportView>('/quality/check', {
+      method: 'POST',
+      body: jsonBody(payload),
+    }),
+
+  checkModeration: (text: string) =>
+    request<ModerationResultView>('/moderation/check', {
+      method: 'POST',
+      body: jsonBody({ text }),
+    }),
+
+  cacheLookup: (payload: Record<string, unknown>) =>
+    request<{ hit: boolean; cacheKey: string } & Partial<CacheEntryView>>('/cache/lookup', {
+      method: 'POST',
+      body: jsonBody(payload),
+    }),
+
+  cachePut: (payload: Record<string, unknown>) =>
+    request<CacheEntryView>('/cache/put', {
+      method: 'POST',
+      body: jsonBody(payload),
+    }),
+
+  cacheInvalidate: (cacheKey: string) =>
+    request<void>(`/cache/${encodeURIComponent(cacheKey)}`, { method: 'DELETE' }),
+
+  renderLayoutSegments: (payload: Record<string, unknown>) =>
+    request<Record<string, unknown>>('/render/layout/segments', {
+      method: 'POST',
+      body: jsonBody(payload),
+    }),
+
+  // ---------- 媒体引擎 / 生产计划 ----------
+  productionPlan: (mode: string) =>
+    request<ProductionPlanView>('/production/plan', {
+      method: 'POST',
+      body: jsonBody({ mode }),
+    }),
+
+  mediaStitch: (payload: { imageUrls: string[]; idemKey?: string; format?: string }) =>
+    request<MediaResultView>('/media/stitch', {
+      method: 'POST',
+      body: jsonBody(payload),
+    }),
+
+  mediaSlideshow: (payload: Record<string, unknown>) =>
+    request<MediaResultView>('/media/slideshow', {
+      method: 'POST',
+      body: jsonBody(payload),
     }),
 };

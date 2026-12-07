@@ -769,6 +769,62 @@ GenerationCache
 
 - 上传检查 + 生成审核 + 违规拦截 + 来源记录 + 举报。契约：`ModerationResult { passed, reason, source }`。
 
+### 11.8 网关 ↔ worker 路由对照表（防漏代理）
+
+网关（`server/src/routes/`）是纯转发层，不含业务逻辑（ADR-8）。**新增 worker 端点时，必须同步在网关登记代理路由**，否则前端经 `/api` 会命中 404（历史上已多次漏登：`/credentials/key`、迭代一 9 个新路由）。
+
+| Worker 端点 | 方法 | 网关登记文件 | 状态 |
+|---|---|---|---|
+| `/health` | GET | `routes/health.ts` | ✅ |
+| `/protocols` | GET/POST/DELETE | `routes/protocols.ts` | ✅ |
+| `/protocols/{id}/test-connection` | POST | `routes/protocols.ts` | ✅ |
+| `/styles` | GET | `routes/business.ts` | ✅ |
+| `/config/providers` | GET | `routes/business.ts` | ✅ |
+| `/config/providers/select` | POST | `routes/business.ts`（Zod 门） | ✅ |
+| `/config/media` | GET | `routes/business.ts` | ✅ |
+| `/llm/test` | POST | `routes/business.ts` | ✅ |
+| `/projects/{id}/budget` | GET/PUT | `routes/business.ts`（PUT 过 Zod 门） | ✅ |
+| `/production/plan` | POST | `routes/business.ts`（Zod 门） | ✅ |
+| `/media/stitch`、`/media/slideshow` | POST | `routes/business.ts` | ✅ |
+| `/credentials` | GET/POST | `routes/business.ts` | ✅ |
+| `/credentials/key` | POST | `routes/business.ts` | ✅（决策 #37） |
+| `/projects/{id}/generate-spec` | POST | `routes/business.ts` | ✅ |
+| `/projects/{id}/specs` | GET/POST | `routes/business.ts` | ✅ |
+| `/specs/{id}` | GET | `routes/business.ts` | ✅ |
+| `/specs/{id}/approve`、`/reject` | POST | `routes/business.ts` | ✅ |
+| `/specs/{id}/keyframes` | POST | `routes/business.ts` | ✅ |
+| `/keyframes/{id}/regenerate`、`/approve`、`/reject` | POST | `routes/business.ts` | ✅ |
+| `/specs/{id}/videos` | POST/GET | `routes/business.ts` | ✅ |
+| `/specs/{id}/compose` | POST | `routes/business.ts` | ✅ |
+| `/specs/{id}/panels` | POST | `routes/business.ts` | ✅ |
+| `/panels/{id}/approve`、`/reject`、`/regenerate`、`/adapt` | POST | `routes/business.ts` | ✅ |
+| `/panels/{id}/adaptations` | GET | `routes/business.ts` | ✅ |
+| `/specs/{id}/compose-pages` | POST | `routes/business.ts` | ✅ |
+| `/specs/{specId}/characters/{id}/reference-assets` | POST | `routes/business.ts` | ✅ |
+| `/characters/{id}/reference-assets` | GET | `routes/business.ts` | ✅ |
+| `/characters/{id}/looks` | POST/GET | `routes/business.ts` | ✅（FR-14） |
+| `/characters/{id}/consistency` | POST | `routes/business.ts` | ✅（FR-17） |
+| `/specs/{id}/translations` | POST/GET | `routes/business.ts` | ✅ |
+| `/specs/{id}/translations/{lang}` | GET | `routes/business.ts` | ✅ |
+| `/series` | GET/POST | `routes/business.ts`（POST 过 Zod 门） | ✅ |
+| `/series/{id}` | GET | `routes/business.ts` | ✅ |
+| `/series/{id}/episodes`、`/props` | POST | `routes/business.ts`（Zod 门） | ✅ |
+| `/series/{id}/reuse-context`、`/consistency` | GET | `routes/business.ts` | ✅ |
+| `/series/{id}/batch` | POST | `routes/business.ts`（Zod 门） | ✅ |
+| `/runs` | POST/GET | `routes/business.ts` | ✅ |
+| `/runs/{id}` | GET | `routes/business.ts` | ✅ |
+| `/runs/{id}/events` | POST/GET | `routes/business.ts` | ✅ |
+| `/runs/{id}/resume` | POST | `routes/business.ts` | ✅ |
+| `/render/layout` | POST | `routes/business.ts` | ✅ |
+| `/render/layout/segments` | POST | `routes/business.ts` | ✅（FR-18） |
+| `/quality/check` | POST | `routes/business.ts` | ✅（FR-16） |
+| `/cache/lookup`、`/cache/put` | POST | `routes/business.ts` | ✅（FR-20） |
+| `/cache/{key}` | DELETE | `routes/business.ts` | ✅（FR-20） |
+| `/moderation/check` | POST | `routes/business.ts` | ✅（FR-22） |
+| `/mock/*` | POST/GET | 不代理（仅 worker 本地测试用） | — |
+
+> 维护约定：worker 新增 `@app.*` 路由时，同步在本表登记并确认网关有对应 `proxy`；迭代一新增路由集中在 `business.ts` 末尾的「I2~I4」注释块。
+
 ---
 
 ## 12. 相关文档
