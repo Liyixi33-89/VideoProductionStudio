@@ -465,6 +465,22 @@ export const api = {
       body: jsonBody({ kind, idea, history: [] }),
     }),
 
+  // 提交规格草稿为不可变快照（落库，DRAFT 态）
+  commitSpec: (
+    projectId: string,
+    kind: string,
+    storyBible: Record<string, unknown>,
+    shotList?: Record<string, unknown> | null,
+    panelScript?: Record<string, unknown> | null,
+  ) =>
+    request<{ id: string; projectId: string; version: number; kind: string; status: string }>(
+      `/projects/${projectId}/specs`,
+      {
+        method: 'POST',
+        body: jsonBody({ kind, storyBible, shotList, panelScript }),
+      },
+    ),
+
   approveSpec: (specId: string) =>
     request<SpecVersionView>(`/specs/${specId}/approve`, { method: 'POST' }),
 

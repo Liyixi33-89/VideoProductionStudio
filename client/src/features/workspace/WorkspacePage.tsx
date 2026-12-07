@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, type BudgetView, type SpecVersionView } from '../../lib/api';
+import { api, type BudgetView, type GenerateSpecResponse, type SpecVersionView } from '../../lib/api';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Textarea } from '../../components/ui/textarea';
@@ -16,8 +16,11 @@ export function WorkspacePage() {
   const [idea, setIdea] = useState('');
   const [kind, setKind] = useState<'drama' | 'manga'>('drama');
   const [specs, setSpecs] = useState<SpecVersionView[]>([]);
+  const [draft, setDraft] = useState<GenerateSpecResponse | null>(null);
   const [loading, setLoading] = useState(false);
+  const [committing, setCommitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const [budget, setBudget] = useState<BudgetView | null>(null);
   const [limitInput, setLimitInput] = useState('');
@@ -30,18 +33,46 @@ export function WorkspacePage() {
         setLimitInput(view.limit === null ? '' : String(view.limit));
       })
       .catch((e) => setError(e instanceof Error ? e.message : String(e)));
+    refreshSpecs();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   async function handleGenerate() {
     setLoading(true);
     setError(null);
+    setNotice(null);
+    setDraft(null);
     try {
-      await api.generateSpec(projectId, kind, idea);
-      await refreshSpecs();
+      const res = await api.generateSpec(projectId, kind, idea);
+      setDraft(res);
+      setNotice('草稿已生成，请确认后提交为快照');
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handleCommit() {
+    if (!draft) return;
+    setCommitting(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await api.commitSpec(
+        projectId,
+        kind,
+        draft.storyBible,
+        (draft.shotList as Record<string, unknown>) ?? null,
+        (draft.panelScript as Record<string, unknown>) ?? null,
+      );
+      setDraft(null);
+      setNotice('已提交为快照');
+      await refreshSpecs();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setCommitting(false);
     }
   }
 
@@ -135,6 +166,54 @@ export function WorkspacePage() {
         <p className="text-sm text-destructive" role="alert">
           {error}
         </p>
+      )}
+      {notice && (
+        <p className="text-sm text-success" role="status">
+          {notice}
+        </p>
+      )}
+
+      {draft && (
+        <Card>
+          <CardHeader>
+            <CardTitle>草稿预览</CardTitle>
+            <CardDescription>确认内容无误后提交为不可变快照</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <div className="space-y-1 text-sm">
+              {(() => {
+                const bible = draft.storyBible as Record<string, unknown>;
+                const logline = typeof bible.logline === 'string' ? bible.logline : '';
+                const genre = typeof bible.genre === 'string' ? bible.genre : Array.isArray(bible.genre) ? bible.genre.join('、') : '';
+                const characters = Array.isArray(bible.characters) ? bible.characters : [];
+                const locations = Array.isArray(bible.locations) ? bible.locations : [];
+                const shots = (draft.shotList as { shots?: unknown[] } | null)?.shots ?? [];
+                const pages = (draft.panelScript as { pages?: unknown[] } | null)?.pages ?? [];
+                return (
+                  <>
+                    <p><strong>梗概：</strong>{logline || '—'}</p>
+                    {genre && <p><strong>类型：</strong>{genre}</p>}
+                    <p><strong>角色：</strong>{characters.length} 个</p>
+                    <p><strong>场景：</strong>{locations.length} 个</p>
+                    {kind === 'drama' ? (
+                      <p><strong>镜头：</strong>{shots.length} 个</p>
+                    ) : (
+                      <p><strong>页面：</strong>{pages.length} 页</p>
+                    )}
+                  </>
+                );
+              })()}
+            </div>
+            <div className="flex gap-2">
+              <Button onClick={() => void handleCommit()} disabled={committing}>
+                {committing ? '提交中…' : '提交为快照'}
+              </Button>
+              <Button variant="ghost" onClick={() => setDraft(null)}>
+                放弃
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
       )}
 
       <Card>

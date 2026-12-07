@@ -73,6 +73,14 @@ async def commit_spec(
 
     校验失败抛 SpecValidationError；项目不存在抛 SpecCommitError。
     """
+    # 服务端补齐实体字段：id/projectId/version 由服务端生成，前端只提交业务字段草稿。
+    # 对话收敛（generate-spec）返回的 storyBible 是纯业务内容，无这些元数据字段。
+    story_bible = {
+        "id": f"{project_id}:bible:1",
+        "projectId": project_id,
+        "version": 1,
+        **story_bible,
+    }
     bible = validate_story_bible(story_bible)
 
     # ADR-9：挂靠系列时，画风与角色/场景锚点以系列级真相为准，跨集不重抽身份板。
@@ -96,7 +104,25 @@ async def commit_spec(
             if anchor.get("referenceImageUrl"):
                 location.reference_image_url = anchor["referenceImageUrl"]
 
+    # ShotList 同样补齐服务端元数据字段（id/projectId/bibleVersionId/version）
+    if shot_list is not None:
+        shot_list = {
+            "id": f"{project_id}:shots:1",
+            "projectId": project_id,
+            "bibleVersionId": f"{project_id}:bible:1",
+            "version": 1,
+            **shot_list,
+        }
     shot_instance = validate_shot_list(shot_list) if shot_list is not None else None
+    # PanelScript 同样补齐服务端元数据字段
+    if panel_script is not None:
+        panel_script = {
+            "id": f"{project_id}:panels:1",
+            "projectId": project_id,
+            "bibleVersionId": f"{project_id}:bible:1",
+            "version": 1,
+            **panel_script,
+        }
     panel_instance = validate_panel_script(panel_script) if panel_script is not None else None
 
     # 产线类型与分镜一致性：drama 必带 shot_list，manga 必带 panel_script
@@ -108,7 +134,17 @@ async def commit_spec(
     async with get_session() as session:
         project = await session.get(VideoProject, project_id)
         if project is None:
-            raise SpecCommitError(f"project '{project_id}' not found")
+            # 首次创作：项目不存在则自动创建占位项目（前端无独立「创建项目」步骤）
+            project = VideoProject(
+                id=project_id,
+                source_text="",
+                status="DRAFTING",
+                budget_limit=None,
+                created_at=datetime.now(timezone.utc).isoformat(),
+                updated_at=datetime.now(timezone.utc).isoformat(),
+            )
+            session.add(project)
+            await session.flush()
 
         # 计算下一版本号（同项目下最大版本 + 1）
         max_version = await session.scalar(
