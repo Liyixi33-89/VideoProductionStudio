@@ -15,10 +15,18 @@ from pydantic import ValidationError
 from sqlalchemy import select
 
 from ...contracts.spec import PanelScript, ShotList, StoryBible
+from ...contracts.spec_draft import DramaDraft, MangaDraft
 from ...db import get_session
 from ...models import Series, SpecVersion, VideoProject
+from ...validators import (
+    apply_series_anchors,
+    inject_panel_script_meta,
+    inject_shot_list_meta,
+    inject_story_bible_meta,
+    validate_draft_coherence,
+)
 from ..series.service import anchors_for_series
-from .llm import LLMConfig, LLMOutputError, chat_json
+from .llm import LLMConfig, LLMOutputError, chat_json, chat_structured
 
 
 class SpecValidationError(ValueError):
@@ -57,72 +65,6 @@ class SpecCommitError(ValueError):
     """规格提交失败：项目不存在或版本冲突。"""
 
 
-# LLM 输出的 shape 别名 → 契约枚举（rect/tall/wide/circle）
-_SHAPE_ALIASES = {
-    "vertical": "tall",
-    "horizontal": "wide",
-    "full_bleed": "wide",
-    "fullbleed": "wide",
-    "square": "rect",
-    "portrait": "tall",
-    "landscape": "wide",
-    "round": "circle",
-    "oval": "circle",
-}
-
-
-def _normalize_panel_script(panel_script: dict, project_id: str) -> dict:
-    """对 LLM 生成的 manga 分格脚本做松散输出规范化。
-
-    LLM 常见偏差：
-    1. page 缺 projectId → 补齐；
-    2. panel.shape 用了别名（vertical/full_bleed...）→ 映射到契约枚举；
-    3. panel.shape 非法且无法映射 → 回退 rect；
-    4. layoutSpec 是字符串描述 → 转为 { description } 对象。
-    """
-    pages = panel_script.get("pages")
-    if not isinstance(pages, list):
-        return panel_script
-
-    normalized_pages: list[dict] = []
-    for page in pages:
-        if not isinstance(page, dict):
-            continue
-        p = dict(page)
-        p.setdefault("projectId", project_id)
-        # 规范化 page 内每个 panel
-        panels = p.get("panels")
-        if isinstance(panels, list):
-            norm_panels: list[dict] = []
-            for panel in panels:
-                if not isinstance(panel, dict):
-                    continue
-                np_ = dict(panel)
-                shape = np_.get("shape")
-                if isinstance(shape, str):
-                    low = shape.lower()
-                    if low in ("rect", "tall", "wide", "circle"):
-                        np_["shape"] = low
-                    elif low in _SHAPE_ALIASES:
-                        np_["shape"] = _SHAPE_ALIASES[low]
-                    else:
-                        np_["shape"] = "rect"
-                else:
-                    np_["shape"] = "rect"
-                # bubbleText 保证是 list
-                if not isinstance(np_.get("bubbleText"), list):
-                    np_["bubbleText"] = []
-                norm_panels.append(np_)
-            p["panels"] = norm_panels
-        # layoutSpec 字符串 → 对象
-        if isinstance(p.get("layoutSpec"), str):
-            p["layoutSpec"] = {"description": p["layoutSpec"]}
-        normalized_pages.append(p)
-
-    panel_script["pages"] = normalized_pages
-    return panel_script
-
-
 async def commit_spec(
     project_id: str,
     kind: str,
@@ -139,14 +81,8 @@ async def commit_spec(
 
     校验失败抛 SpecValidationError；项目不存在抛 SpecCommitError。
     """
-    # 服务端补齐实体字段：id/projectId/version 由服务端生成，前端只提交业务字段草稿。
-    # 对话收敛（generate-spec）返回的 storyBible 是纯业务内容，无这些元数据字段。
-    story_bible = {
-        "id": f"{project_id}:bible:1",
-        "projectId": project_id,
-        "version": 1,
-        **story_bible,
-    }
+    # 服务端补齐实体字段（validators 层）：对话收敛草稿只有业务字段，无元数据。
+    story_bible = inject_story_bible_meta(story_bible, project_id)
     bible = validate_story_bible(story_bible)
 
     # ADR-9：挂靠系列时，画风与角色/场景锚点以系列级真相为准，跨集不重抽身份板。
@@ -156,40 +92,16 @@ async def commit_spec(
             if series is None:
                 raise SpecValidationError(f"series '{bible.series_id}' not found")
             anchors = await anchors_for_series(session, bible.series_id)
-        bible.style = series.style
-        char_by_id = {c.get("id"): c for c in anchors["characters"]}
-        loc_by_id = {loc.get("id"): loc for loc in anchors["locations"]}
-        asset_by_char = {a["characterId"]: a["imageUrl"] for a in anchors["characterAssets"]}
-        for character in bible.characters:
-            anchor = char_by_id.get(character.id) or {}
-            image_url = anchor.get("referenceImageUrl") or asset_by_char.get(character.id)
-            if image_url:
-                character.reference_image_url = image_url
-        for location in bible.locations:
-            anchor = loc_by_id.get(location.id) or {}
-            if anchor.get("referenceImageUrl"):
-                location.reference_image_url = anchor["referenceImageUrl"]
+        # ADR-9：业务规则（系列级真相覆盖画风/身份板）交给 validators；
+        # DB 取数仍在本层，锚点缺失只提示不阻断（沿用原行为）。
+        apply_series_anchors(bible, series.style, anchors)
 
-    # ShotList 同样补齐服务端元数据字段（id/projectId/bibleVersionId/version）
+    # ShotList / PanelScript 同样补齐元数据并规范化（validators 层）
     if shot_list is not None:
-        shot_list = {
-            "id": f"{project_id}:shots:1",
-            "projectId": project_id,
-            "bibleVersionId": f"{project_id}:bible:1",
-            "version": 1,
-            **shot_list,
-        }
+        shot_list = inject_shot_list_meta(shot_list, project_id)
     shot_instance = validate_shot_list(shot_list) if shot_list is not None else None
-    # PanelScript 同样补齐服务端元数据字段，并对 LLM 松散输出做规范化
     if panel_script is not None:
-        panel_script = {
-            "id": f"{project_id}:panels:1",
-            "projectId": project_id,
-            "bibleVersionId": f"{project_id}:bible:1",
-            "version": 1,
-            **panel_script,
-        }
-        panel_script = _normalize_panel_script(panel_script, project_id)
+        panel_script = inject_panel_script_meta(panel_script, project_id)
     panel_instance = validate_panel_script(panel_script) if panel_script is not None else None
 
     # 产线类型与分镜一致性：drama 必带 shot_list，manga 必带 panel_script
@@ -376,61 +288,72 @@ SYSTEM_PROMPT = (
 )
 
 
+# 产线 → 草稿 response_model（Instructor 约束生成）
+_DRAFT_MODELS = {"drama": DramaDraft, "manga": MangaDraft}
+
+
 async def generate_spec_draft(
     config: LLMConfig,
     kind: str,
     idea: str,
     history: list[dict] | None = None,
 ) -> dict:
-    """调用 LLM 生成结构化草稿，并做契约校验后返回。
+    """调用 LLM 生成结构化草稿（Instructor 约束 + 契约校验）。
 
     返回通过校验的草稿 dict（storyBible + 对应分镜）。校验失败抛 SpecValidationError，
     LLM 输出无法解析抛 LLMOutputError，网络/认证失败抛 LLMError。
 
-    LLM 输出 JSON 偶发格式错误（截断/未转义），解析失败时重试一次（换采样），
-    两次都失败才抛 LLMOutputError。
+    三层防线：
+    1. Instructor 用 DraftXxx Pydantic schema 渲染 JSON Schema 注入提示词，
+       并内置 schema 校验 + 重试，从源头减少字段/枚举偏差；
+    2. chat_structured 内部任何失败回退到 json5 容错通道；
+    3. 本函数再对结果做草稿契约校验，确保 storyBible/分镜结构齐全。
     """
+    if kind not in _DRAFT_MODELS:
+        raise SpecValidationError(f"unknown kind '{kind}'")
+
     user_prompt = _build_spec_prompt(kind, idea, history or [])
+    model = _DRAFT_MODELS[kind]
+
     raw: dict | None = None
     last_err: LLMOutputError | None = None
     for attempt in range(2):
-        prompt = user_prompt
         system = SYSTEM_PROMPT
         if attempt == 1:
-            # 重试：显式要求精简、完整、纯 JSON，降低截断概率
+            # 二次尝试：显式要求精简、完整，降低截断概率
             system += (
                 "\n上次输出未通过校验。请务必：1) 只输出一个完整的 JSON 对象，"
                 "不要任何解释性文字或 markdown 代码块；2) 分镜控制在 6 个以内，"
                 "每个字段值尽量简短；3) 确保 JSON 完整闭合，不中途截断。"
             )
         try:
-            raw = await chat_json(config, system, prompt)
+            raw = await chat_structured(config, system, user_prompt, model)
             break
         except LLMOutputError as exc:
             last_err = exc
             if attempt == 0:
-                continue  # 重试一次
+                continue
             raise
     if raw is None:
         raise last_err or LLMOutputError("LLM 输出解析失败")
 
-    # 契约校验草稿结构
-    story_bible = raw.get("storyBible")
-    if not isinstance(story_bible, dict):
-        raise SpecValidationError("LLM 草稿缺 storyBible")
+    # 草稿契约校验（用 Draft 模型再校验一遍，保证字段齐全）
+    try:
+        validated = model.model_validate(raw)
+    except ValidationError as exc:
+        raise SpecValidationError(f"草稿契约校验失败：{exc}") from exc
+    draft = validated.model_dump(mode="json", by_alias=True)
 
-    draft: dict = {"storyBible": story_bible}
-    if kind == "drama":
-        shot_list = raw.get("shotList")
-        if not isinstance(shot_list, dict):
-            raise SpecValidationError("drama 草稿缺 shotList")
-        draft["shotList"] = shot_list
-    elif kind == "manga":
-        panel_script = raw.get("panelScript")
-        if not isinstance(panel_script, dict):
-            raise SpecValidationError("manga 草稿缺 panelScript")
-        draft["panelScript"] = panel_script
-    else:
-        raise SpecValidationError(f"unknown kind '{kind}'")
+    if not isinstance(draft.get("storyBible"), dict):
+        raise SpecValidationError("LLM 草稿缺 storyBible")
+    if kind == "drama" and not isinstance(draft.get("shotList"), dict):
+        raise SpecValidationError("drama 草稿缺 shotList")
+    if kind == "manga" and not isinstance(draft.get("panelScript"), dict):
+        raise SpecValidationError("manga 草稿缺 panelScript")
+
+    # 剧情连贯性：跨实体引用与叙事顺序（Pydantic 只管类型，管不了实体关系）
+    report = validate_draft_coherence(draft, kind)
+    if not report.consistent:
+        raise SpecValidationError("草稿一致性校验失败：" + "；".join(report.issues))
 
     return draft

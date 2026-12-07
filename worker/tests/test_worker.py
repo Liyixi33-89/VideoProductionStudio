@@ -656,7 +656,7 @@ async def test_generate_spec_draft_drama(monkeypatch):
     from app.modules.spec.service import generate_spec_draft
     from app.modules.spec.llm import LLMConfig
 
-    async def fake_chat_json(config, system, user, max_tokens=4096):
+    async def fake_chat_structured(config, system, user, response_model, max_tokens=8192, max_retries=2):
         return {
             "storyBible": {
                 "logline": "都市逆袭",
@@ -675,7 +675,7 @@ async def test_generate_spec_draft_drama(monkeypatch):
             },
         }
 
-    monkeypatch.setattr(spec_service, "chat_json", fake_chat_json)
+    monkeypatch.setattr(spec_service, "chat_structured", fake_chat_structured)
     draft = await generate_spec_draft(
         LLMConfig("http://x", "k", "m"), "drama", "idea", []
     )
@@ -690,12 +690,187 @@ async def test_generate_spec_draft_rejects_missing_shotlist(monkeypatch):
     from app.modules.spec.service import SpecValidationError, generate_spec_draft
     from app.modules.spec.llm import LLMConfig
 
-    async def fake_chat_json(config, system, user, max_tokens=4096):
+    async def fake_chat_structured(config, system, user, response_model, max_tokens=8192, max_retries=2):
         return {"storyBible": {"logline": "x", "genre": "drama", "style": "s",
-                                "characters": [], "locations": [], "constraints": []}}
+                               "characters": [], "locations": [], "constraints": []}}
 
-    monkeypatch.setattr(spec_service, "chat_json", fake_chat_json)
+    monkeypatch.setattr(spec_service, "chat_structured", fake_chat_structured)
     with pytest.raises(SpecValidationError):
+        await generate_spec_draft(LLMConfig("http://x", "k", "m"), "drama", "idea", [])
+
+
+# ---------- validators 分层：枚举归一化 + 元数据注入 ----------
+
+
+def test_normalize_panel_shape_aliases():
+    """validators：LLM 输出的 shape 别名归一化到契约枚举。"""
+    from app.validators import normalize_panel_shape
+
+    assert normalize_panel_shape("rect") == "rect"
+    assert normalize_panel_shape("TALL") == "tall"
+    assert normalize_panel_shape("vertical") == "tall"
+    assert normalize_panel_shape("full_bleed") == "wide"
+    assert normalize_panel_shape("landscape") == "wide"
+    assert normalize_panel_shape("oval") == "circle"
+    assert normalize_panel_shape("unknown-value") == "rect"
+    assert normalize_panel_shape(None) == "rect"
+    assert normalize_panel_shape(123) == "rect"
+
+
+def test_inject_meta_fields():
+    """validators：服务端元数据字段注入（不含 LLM 编造）。"""
+    from app.validators import (
+        inject_panel_script_meta,
+        inject_shot_list_meta,
+        inject_story_bible_meta,
+    )
+
+    bible = inject_story_bible_meta({"logline": "x"}, "p1")
+    assert bible["id"] == "p1:bible:1"
+    assert bible["projectId"] == "p1"
+    assert bible["version"] == 1
+    assert bible["logline"] == "x"
+
+    shots = inject_shot_list_meta({"shots": []}, "p1")
+    assert shots["bibleVersionId"] == "p1:bible:1"
+
+    panels = inject_panel_script_meta(
+        {
+            "readingDirection": "rtl",
+            "pageSize": "webtoon",
+            "pages": [
+                {
+                    "id": "p01",
+                    "index": 1,
+                    "panels": [
+                        {"id": "a", "order": 0, "shape": "vertical", "visualPrompt": "x", "bubbleText": ["hi"]},
+                        {"id": "b", "order": 1, "shape": "full_bleed", "visualPrompt": "y", "bubbleText": "not-a-list"},
+                    ],
+                    "layoutSpec": "上宽格，中双竖格",
+                }
+            ],
+        },
+        "p1",
+    )
+    page = panels["pages"][0]
+    assert page["projectId"] == "p1"
+    assert page["panels"][0]["shape"] == "tall"
+    assert page["panels"][1]["shape"] == "wide"
+    assert page["panels"][1]["bubbleText"] == []
+    assert page["layoutSpec"] == {"description": "上宽格，中双竖格"}
+
+
+# ---------- validators 分层：跨实体一致性 / 系列锚点 ----------
+
+
+def _coherent_drama_draft() -> dict:
+    """引用自洽的 drama 草稿（2 镜，角色/场景都能在圣经里找到）。"""
+    return {
+        "storyBible": {
+            "logline": "x",
+            "genre": "drama",
+            "style": "s",
+            "characters": [{"id": "c1", "name": "A", "description": "d", "appearance": "a", "costume": "c"}],
+            "locations": [{"id": "l1", "name": "L", "description": "d", "normalizedName": "l"}],
+            "constraints": [],
+        },
+        "shotList": {
+            "shots": [
+                {
+                    "id": f"s{i}", "order": i, "durationSec": 3.0,
+                    "characterIds": ["c1"], "locationId": "l1",
+                    "visualPrompt": "v", "motionPrompt": "m",
+                }
+                for i in range(2)
+            ]
+        },
+    }
+
+
+def test_validate_draft_coherence_drama():
+    """剧情连贯性：悬空引用、重复 id、顺序断裂都能被发现。"""
+    from app.validators import validate_draft_coherence
+
+    assert validate_draft_coherence(_coherent_drama_draft(), "drama").consistent
+
+    bad = _coherent_drama_draft()
+    bad["shotList"]["shots"][1]["characterIds"] = ["ghost"]
+    bad["shotList"]["shots"][1]["locationId"] = "nowhere"
+    bad["shotList"]["shots"][1]["order"] = 5
+    report = validate_draft_coherence(bad, "drama")
+    assert not report.consistent
+    joined = " ".join(report.issues)
+    assert "ghost" in joined and "nowhere" in joined and "非连续" in joined
+
+
+def test_validate_draft_coherence_manga():
+    """剧情连贯性：分格引用也要能追溯到故事圣经。"""
+    from app.validators import validate_draft_coherence
+
+    draft = {
+        "storyBible": {"characters": [], "locations": []},
+        "panelScript": {
+            "pages": [{
+                "id": "p1", "index": 0, "layoutSpec": {},
+                "panels": [{
+                    "id": "a", "order": 0, "shape": "tall",
+                    "visualPrompt": "v", "bubbleText": [], "characterIds": ["ghost"],
+                }],
+            }]
+        },
+    }
+    report = validate_draft_coherence(draft, "manga")
+    assert not report.consistent and "ghost" in " ".join(report.issues)
+
+
+def test_apply_series_anchors():
+    """系列锚点：画风/身份板以系列级真相为准，缺锚点时保留原值并提示。"""
+    from app.contracts.spec import StoryBible
+    from app.validators import apply_series_anchors
+
+    def make_bible(ref: str | None = None) -> StoryBible:
+        character = {"id": "c1", "name": "A", "description": "d", "appearance": "a", "costume": "c"}
+        if ref:
+            character["referenceImageUrl"] = ref
+        return StoryBible.model_validate({
+            "id": "b1", "projectId": "p1", "version": 1, "logline": "x",
+            "genre": "drama", "style": "llm-style",
+            "characters": [character],
+            "locations": [{"id": "l1", "name": "L", "description": "d", "normalizedName": "l"}],
+            "constraints": [],
+        })
+
+    bible = make_bible()
+    report = apply_series_anchors(bible, "series-style", {
+        "characters": [{"id": "c1", "referenceImageUrl": "http://img/c1"}],
+        "locations": [{"id": "l1", "referenceImageUrl": "http://img/l1"}],
+        "characterAssets": [{"characterId": "c1", "imageUrl": "http://asset/c1"}],
+    })
+    assert report.consistent
+    assert bible.style == "series-style"
+    assert bible.characters[0].reference_image_url == "http://img/c1"
+    assert bible.locations[0].reference_image_url == "http://img/l1"
+
+    kept = make_bible("http://img/original")
+    missing = apply_series_anchors(kept, "series-style", {})
+    assert not missing.consistent
+    assert kept.characters[0].reference_image_url == "http://img/original"
+
+
+@pytest.mark.asyncio
+async def test_generate_spec_draft_rejects_dangling_refs(monkeypatch):
+    """生成入口接线：草稿引用悬空时按 SpecValidationError 拒绝。"""
+    from app.modules.spec import service as spec_service
+    from app.modules.spec.service import SpecValidationError, generate_spec_draft
+    from app.modules.spec.llm import LLMConfig
+
+    async def fake_chat_structured(config, system, user, response_model, max_tokens=8192, max_retries=2):
+        bad = _coherent_drama_draft()
+        bad["shotList"]["shots"][0]["characterIds"] = ["ghost"]
+        return bad
+
+    monkeypatch.setattr(spec_service, "chat_structured", fake_chat_structured)
+    with pytest.raises(SpecValidationError, match="一致性"):
         await generate_spec_draft(LLMConfig("http://x", "k", "m"), "drama", "idea", [])
 
 

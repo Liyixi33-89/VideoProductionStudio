@@ -13,6 +13,7 @@ dependencies = [
   "Pillow>=11,<13",  # 真实排版渲染（气泡/文本框/特效绘制）
   "cryptography>=42,<45",  # API Key 加密落库（Fernet）
   "json5>=0.9,<1",  # LLM 输出 JSON 容错解析（容忍缺逗号/尾随逗号/单引号）
+  "instructor>=1.7,<2",  # 结构化输出：Pydantic schema 注入 + 校验失败自动重试
 ]
 
 [project.optional-dependencies]

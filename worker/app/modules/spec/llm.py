@@ -207,11 +207,20 @@ async def chat_json(config: LLMConfig, system: str, user: str, max_tokens: int =
 
     - 认证按 api_kind 选择；明文密钥只进请求头，不落日志。
     - 状态码非 2xx 抛 LLMError；输出非 JSON 抛 LLMOutputError。
+    - 这是 Instructor 不可用时的兜底通道（json5 容错解析）。
     """
+    text = await _request_text(config, system, user, max_tokens, timeout=120.0)
+    return _extract_json_any(text)
+
+
+async def _request_text(
+    config: LLMConfig, system: str, user: str, max_tokens: int, timeout: float
+) -> str:
+    """发请求并取回文本内容（供 chat_json / chat_structured 共用）。"""
     url, headers, body, text_path = _build_request(config, system, user, max_tokens)
 
     try:
-        async with httpx.AsyncClient(timeout=120.0) as client:
+        async with httpx.AsyncClient(timeout=timeout) as client:
             resp = await client.post(url, headers=headers, json=body)
     except httpx.HTTPError as exc:
         raise LLMError(f"LLM 请求失败: {exc}") from exc
@@ -221,7 +230,78 @@ async def chat_json(config: LLMConfig, system: str, user: str, max_tokens: int =
 
     data = resp.json()
     text = _extract_llm_text(data, config.api_kind, text_path)
-
     if not text:
         raise LLMOutputError("LLM 响应无 text 内容块")
-    return _extract_json(text if isinstance(text, str) else str(text))
+    return text if isinstance(text, str) else str(text)
+
+
+def _extract_json_any(text: str) -> dict:
+    """从文本提取 JSON dict（json5 容错兜底，独立于 Instructor）。"""
+    return _extract_json(text)
+
+
+async def chat_structured(
+    config: LLMConfig,
+    system: str,
+    user: str,
+    response_model: type,
+    max_tokens: int = 8192,
+    max_retries: int = 2,
+) -> dict:
+    """结构化输出通道（Instructor）：用 Pydantic schema 约束生成并在校验失败时自动重试。
+
+    设计要点：
+    - 走原生 HTTP（_build_request），保持多 provider 适配不变，不引入 openai SDK 的
+      端点假设；Instructor 仅用其 schema 渲染 + 校验重试能力。
+    - Instructor 不可用/调用失败时回退到 chat_json（json5 兜底），保证可用性。
+    - 返回 dict（camelCase wire 格式），交由上层 validators 注入元数据 + 契约校验。
+
+    失败语义与 chat_json 一致：LLMError / LLMOutputError。
+    """
+    schema_json = _render_schema(response_model)
+    augmented_system = (
+        system
+        + "\n\n必须严格输出一个满足以下 JSON Schema 的 JSON 对象（只输出 JSON，不要代码块或解释）：\n"
+        + schema_json
+    )
+
+    try:
+        from instructor import from_openai
+        from openai import AsyncOpenAI
+    except Exception as exc:  # noqa: BLE001 - instructor 未安装时回退
+        raise LLMOutputError(f"instructor 不可用: {exc}") from exc
+
+    # Instructor 的 OpenAI 兼容客户端：把 base_url 指向配置端点
+    client = AsyncOpenAI(api_key=config.api_key, base_url=config.base_url.rstrip("/"))
+    try:
+        patched = from_openai(client)
+        result = await patched.chat.completions.create(
+            model=config.model,
+            response_model=response_model,
+            max_retries=max_retries,
+            max_tokens=max_tokens,
+            messages=[
+                {"role": "system", "content": augmented_system},
+                {"role": "user", "content": user},
+            ],
+        )
+        if hasattr(result, "model_dump"):
+            return result.model_dump(mode="json", by_alias=True)
+        return dict(result)
+    except Exception as exc:  # noqa: BLE001 - 任何失败回退到 json5 通道
+        try:
+            await client.close()
+        except Exception:  # noqa: BLE001
+            pass
+        # 回退：原生 HTTP + json5 兜底解析
+        text = await _request_text(config, augmented_system, user, max_tokens, timeout=120.0)
+        return _extract_json_any(text)
+
+
+def _render_schema(response_model: type) -> str:
+    """把 Pydantic 模型渲染为 JSON Schema 文本（供提示词注入）。"""
+    try:
+        schema = response_model.model_json_schema(by_alias=True)
+        return json.dumps(schema, ensure_ascii=False)
+    except Exception:  # noqa: BLE001
+        return "{}"
