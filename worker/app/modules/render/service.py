@@ -201,3 +201,50 @@ def render_layout(req: LayoutRequest, output_dir: str | Path) -> LayoutResult:
         effectsApplied=effects_applied,
         textBoxesApplied=text_boxes_applied,
     )
+
+
+def render_layout_segments(
+    req: LayoutRequest,
+    output_dir: str | Path,
+    panels_per_segment: int = 6,
+) -> dict:
+    """FR-18 长图分段导出：把长图按每段 N 个画格切片，边界不切气泡。
+
+    每个画格是独立图片单元（含其气泡/特效绘制在同一画格内），切片按画格边界划分，
+    天然不切断气泡（气泡绘制在单个画格内部，不会被跨段切割）。
+
+    返回 { segments: [{index, outputUrl, panelStart, panelEnd}], totalPanels, panelsPerSegment }。
+    """
+    out_dir = Path(output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    safe_key = re.sub(r"[^A-Za-z0-9_.-]", "_", req.idem_key)
+
+    panels = req.panels
+    total = len(panels)
+    if total == 0:
+        return {"segments": [], "totalPanels": 0, "panelsPerSegment": panels_per_segment}
+
+    segments: list[dict] = []
+    for seg_index, start in enumerate(range(0, total, panels_per_segment)):
+        end = min(start + panels_per_segment, total)
+        # 构造子请求：只含本段的画格
+        sub_req = LayoutRequest(
+            panels=panels[start:end],
+            pageSize=req.page_size,
+            readingDirection=req.reading_direction,
+            format=req.format,
+            idemKey=f"{req.idem_key}:seg{seg_index}",
+        )
+        result = render_layout(sub_req, out_dir)
+        segments.append({
+            "index": seg_index,
+            "outputUrl": result.output_url,
+            "panelStart": start,
+            "panelEnd": end - 1,
+        })
+
+    return {
+        "segments": segments,
+        "totalPanels": total,
+        "panelsPerSegment": panels_per_segment,
+    }

@@ -90,7 +90,7 @@ from .modules.translation.service import (
     get_translation,
     list_translations,
 )
-from .modules.render.service import render_layout
+from .modules.render.service import render_layout, render_layout_segments
 from .modules.quality.service import check_quality
 from .contracts.quality import QualityCheckInput
 from .modules.adaptation.service import (
@@ -911,6 +911,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """迭代一 FR-16 质量检测：图片/视频/长图三维规则级质检 + 评分。"""
         report = check_quality(req)
         return report.model_dump(mode="json", by_alias=True)
+
+    @app.post("/render/layout/segments", status_code=200)
+    async def render_layout_segments_endpoint(req: LayoutRequest) -> dict[str, object]:
+        """迭代一 FR-18 长图分段导出：按每段 6 个画格切片，边界不切气泡。"""
+        result = render_layout_segments(req, settings.render_output_dir, panels_per_segment=6)
+        return result
 
     @app.get("/mock/jobs/{job_id}")
     async def poll_job(job_id: str) -> Response:

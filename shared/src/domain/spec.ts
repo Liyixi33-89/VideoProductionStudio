@@ -78,6 +78,22 @@ export const LocationSchema = z.object({
   description: z.string(),
   normalizedName: z.string(),
   referenceImageUrl: z.string().nullable().optional(),
+  // FR-19 场景多状态维度
+  type: z.string().optional(), // 场景类型（室内/室外/城市/自然…）
+  timeOfDay: z.string().nullable().optional(), // 时间状态（day/night/dawn/dusk）
+  weather: z.string().nullable().optional(), // 天气
+  architectureStyle: z.string().optional(), // 建筑风格
+  environmentColor: z.string().optional(), // 环境主色
+  lightDirection: z.string().nullable().optional(), // 光照方向
+  // 多状态参考图：不同时间/天气状态
+  stateReferenceImages: z
+    .array(
+      z.object({
+        state: z.string(), // 如 "night" / "rain"
+        referenceImageUrl: z.string(),
+      }),
+    )
+    .optional(),
 });
 
 export const StoryBibleSchema = z.object({

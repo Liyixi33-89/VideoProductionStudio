@@ -2544,3 +2544,60 @@ def test_quality_clean_passes():
     assert report.score == 1.0
     assert report.redo_suggested is False
     assert report.issues == []
+
+
+# ---------- 迭代一 FR-18 长图分段 + FR-19 场景多状态 ----------
+
+
+def test_location_state_reference_contract():
+    """FR-19：Location 契约支持多状态参考图字段。"""
+    from app.contracts.spec import Location
+
+    loc = Location.model_validate({
+        "id": "loc-1",
+        "name": "街道",
+        "description": "夜晚街道",
+        "normalizedName": "街道",
+        "type": "outdoor",
+        "timeOfDay": "night",
+        "weather": "rain",
+        "stateReferenceImages": [
+            {"state": "night", "referenceImageUrl": "http://x/night.png"},
+            {"state": "rain", "referenceImageUrl": "http://x/rain.png"},
+        ],
+    })
+    assert loc.time_of_day == "night"
+    assert len(loc.state_reference_images) == 2
+
+
+def test_render_layout_segments(tmp_path):
+    """FR-18：长图分段导出，切片按画格边界不切气泡。"""
+    from app.contracts.protocols import LayoutPanel, LayoutRequest
+    from app.modules.render.service import render_layout_segments
+
+    panels = [
+        LayoutPanel(
+            imageUrl=f"mock://asset/panel-{i}",
+            shape="rect",
+            bubbleText=[f"台词{i}"],
+        )
+        for i in range(13)  # 13 格 → 3 段（6+6+1）
+    ]
+    req = LayoutRequest(
+        panels=panels,
+        pageSize="webtoon",
+        readingDirection="rtl",
+        format="png",
+        idemKey="seg-test",
+    )
+    result = render_layout_segments(req, tmp_path, panels_per_segment=6)
+    assert result["totalPanels"] == 13
+    assert len(result["segments"]) == 3
+    # 第一段 0-5，第二段 6-11，第三段 12
+    assert result["segments"][0]["panelStart"] == 0
+    assert result["segments"][0]["panelEnd"] == 5
+    assert result["segments"][2]["panelStart"] == 12
+    assert result["segments"][2]["panelEnd"] == 12
+    # 每段 outputUrl 是真实 file:// PNG
+    for seg in result["segments"]:
+        assert seg["outputUrl"].startswith("file://")

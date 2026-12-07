@@ -86,12 +86,29 @@ class CharacterLook(StrictModel):
     superseded_by_id: str | None = Field(default=None, alias="supersededById")
 
 
+class LocationStateReference(StrictModel):
+    """FR-19 场景多状态参考图：不同时间/天气状态。"""
+
+    state: str
+    reference_image_url: str = Field(alias="referenceImageUrl")
+
+
 class Location(StrictModel):
     id: str
     name: str
     description: str
     normalized_name: str = Field(alias="normalizedName")
     reference_image_url: str | None = Field(default=None, alias="referenceImageUrl")
+    # FR-19 场景多状态维度
+    type: str | None = None
+    time_of_day: str | None = Field(default=None, alias="timeOfDay")
+    weather: str | None = None
+    architecture_style: str | None = Field(default=None, alias="architectureStyle")
+    environment_color: str | None = Field(default=None, alias="environmentColor")
+    light_direction: str | None = Field(default=None, alias="lightDirection")
+    state_reference_images: list[LocationStateReference] = Field(
+        default_factory=list, alias="stateReferenceImages"
+    )
 
 
 class StoryBible(StrictModel):
@@ -284,6 +301,7 @@ __all__ = [
     "HookType",
     "IdentityProfile",
     "Location",
+    "LocationStateReference",
     "MangaPage",
     "MangaPanel",
     "PanelScript",
