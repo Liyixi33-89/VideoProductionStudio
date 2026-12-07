@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { api, type RunListView, type SpecVersionView } from '../../lib/api';
+import { Button } from '../../components/ui/button';
+import { Input } from '../../components/ui/input';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../components/ui/card';
+import { Badge } from '../../components/ui/badge';
 
 /**
  * 规格确认页：预览 StoryBible + 分镜，支持通过 / 驳回。
@@ -68,92 +72,125 @@ export function SpecPage() {
     }
   }
 
-  if (loading) return <p>加载中…</p>;
-  if (!spec) return <p style={{ color: '#c00' }}>规格不存在或加载失败：{error}</p>;
+  if (loading) return <p className="p-6 text-sm text-muted-foreground">加载中…</p>;
+  if (!spec) return <p className="p-6 text-sm text-destructive">规格不存在或加载失败：{error}</p>;
 
   const bible = spec.storyBible as Record<string, unknown>;
   const shots = (spec.shotList as { shots?: Array<Record<string, unknown>> } | null)?.shots ?? [];
 
+  const statusVariant = (status: string) => {
+    if (status === 'APPROVED') return 'text-success border-success/30 bg-success/10';
+    if (status === 'SUPERSEDED') return 'text-muted-foreground border-border bg-muted';
+    return 'text-warning border-warning/30 bg-warning/10';
+  };
+
   return (
-    <div style={{ maxWidth: 720, margin: '0 auto', padding: 24 }}>
-      <p>
-        <Link to="/">← 返回工作台</Link> · <Link to="/runs">运行记录</Link>
-      </p>
-      <h1>规格确认（v{spec.version}）</h1>
-      <p>
-        状态：<strong>{spec.status}</strong>
-        {spec.approvedAt && ` · 通过于 ${spec.approvedAt}`}
-        {spec.rejectReason && ` · 驳回原因：${spec.rejectReason}`}
-      </p>
+    <div className="mx-auto max-w-3xl space-y-6 p-6">
+      <nav className="flex gap-4 text-sm">
+        <Link to="/" className="text-primary hover:underline">← 返回工作台</Link>
+        <Link to="/runs" className="text-primary hover:underline">运行记录</Link>
+      </nav>
 
-      <h2>故事圣经</h2>
-      <div style={{ background: '#f7f7f7', padding: 12, borderRadius: 4 }}>
-        <p><strong>logline：</strong>{String(bible.logline ?? '')}</p>
-        <p><strong>类型：</strong>{String(bible.genre ?? '')}</p>
-        <p><strong>画风：</strong>{String(bible.style ?? '')}</p>
-      </div>
+      <header className="space-y-2">
+        <div className="flex items-center gap-3">
+          <h1 className="text-2xl font-semibold tracking-tight">规格确认（v{spec.version}）</h1>
+          <Badge className={statusVariant(spec.status)}>{spec.status}</Badge>
+        </div>
+        <p className="text-sm text-muted-foreground">
+          {spec.approvedAt && `通过于 ${spec.approvedAt}`}
+          {spec.rejectReason && ` · 驳回原因：${spec.rejectReason}`}
+        </p>
+      </header>
 
-      <h2>分镜（{shots.length} 镜）</h2>
-      {shots.length === 0 ? (
-        <p style={{ color: '#999' }}>无分镜</p>
-      ) : (
-        <ul>
-          {shots.map((shot, i) => (
-            <li key={String(shot.id ?? i)} style={{ marginBottom: 8 }}>
-              镜 {i + 1}：{String(shot.visualPrompt ?? '')} · 景别 {String(shot.shotSize ?? '—')} · 运镜 {String(shot.cameraMovement ?? '—')}
-            </li>
-          ))}
-        </ul>
-      )}
+      <Card>
+        <CardHeader>
+          <CardTitle>故事圣经</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-1 text-sm">
+          <p><strong className="font-medium">logline：</strong>{String(bible.logline ?? '')}</p>
+          <p><strong className="font-medium">类型：</strong>{String(bible.genre ?? '')}</p>
+          <p><strong className="font-medium">画风：</strong>{String(bible.style ?? '')}</p>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>分镜（{shots.length} 镜）</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {shots.length === 0 ? (
+            <p className="text-sm text-muted-foreground">无分镜</p>
+          ) : (
+            <ul className="space-y-2">
+              {shots.map((shot, i) => (
+                <li key={String(shot.id ?? i)} className="text-sm">
+                  镜 {i + 1}：{String(shot.visualPrompt ?? '')} · 景别 {String(shot.shotSize ?? '—')} · 运镜 {String(shot.cameraMovement ?? '—')}
+                </li>
+              ))}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
 
       {spec.status === 'DRAFT' && (
-        <div style={{ marginTop: 16 }}>
-          <button onClick={() => void handleApprove()}>通过</button>
-          <input
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-            placeholder="驳回原因（必填）"
-            style={{ marginLeft: 8, padding: 4, width: 240 }}
-          />
-          <button onClick={() => void handleReject()} disabled={!reason.trim()} style={{ marginLeft: 8 }}>
-            驳回
-          </button>
-        </div>
+        <Card>
+          <CardHeader>
+            <CardTitle>人工确认</CardTitle>
+            <CardDescription>逐镜/逐格强制确认，不提供批量跳过</CardDescription>
+          </CardHeader>
+          <CardContent className="flex gap-2">
+            <Button onClick={() => void handleApprove()}>通过</Button>
+            <Input
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="驳回原因（必填）"
+              className="max-w-xs"
+            />
+            <Button variant="outline" onClick={() => void handleReject()} disabled={!reason.trim()}>
+              驳回
+            </Button>
+          </CardContent>
+        </Card>
       )}
 
       {/* M5 恢复语义：只有来源页（本页）可以显式恢复，运行记录页只读。 */}
       {run && (
-        <section style={{ marginTop: 24, padding: 12, border: '1px solid #ddd', borderRadius: 4 }}>
-          <h2>关联运行</h2>
-          <p>
-            状态：<strong>{run.status}</strong> · 阶段：{run.currentStage}
-            {run.lastError && ` · 最近错误：${String(run.lastError.message ?? JSON.stringify(run.lastError))}`}
-          </p>
-          {run.status === 'WAITING_RECOVERY' ? (
-            <div>
-              <p style={{ color: '#c00' }}>
-                产线已暂停，恢复位置：{run.checkpointRef ?? '当前阶段'}。后台轮询不会自动清除该状态。
+        <Card>
+          <CardHeader>
+            <CardTitle>关联运行</CardTitle>
+            <CardDescription>
+              状态：{run.status} · 阶段：{run.currentStage}
+              {run.lastError && ` · 最近错误：${String(run.lastError.message ?? JSON.stringify(run.lastError))}`}
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            {run.status === 'WAITING_RECOVERY' ? (
+              <div className="space-y-3">
+                <p className="text-sm text-destructive">
+                  产线已暂停，恢复位置：{run.checkpointRef ?? '当前阶段'}。后台轮询不会自动清除该状态。
+                </p>
+                <div className="flex items-center gap-2">
+                  <Input
+                    value={resumeReason}
+                    onChange={(e) => setResumeReason(e.target.value)}
+                    placeholder="例如：供应商已恢复"
+                    className="max-w-xs"
+                  />
+                  <Button onClick={() => void handleResume()} disabled={resuming || !resumeReason.trim()}>
+                    {resuming ? '恢复中…' : '显式恢复'}
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                无需恢复；重试、审批等操作请在本页或对应镜头页面完成。
               </p>
-              <label>
-                恢复说明（必填）：
-                <input
-                  value={resumeReason}
-                  onChange={(e) => setResumeReason(e.target.value)}
-                  placeholder="例如：供应商已恢复"
-                  style={{ padding: 4, width: 240 }}
-                />
-              </label>{' '}
-              <button onClick={() => void handleResume()} disabled={resuming || !resumeReason.trim()}>
-                {resuming ? '恢复中…' : '显式恢复'}
-              </button>
-            </div>
-          ) : (
-            <p style={{ color: '#999', fontSize: 12 }}>无需恢复；重试、审批等操作请在本页或对应镜头页面完成。</p>
-          )}
-        </section>
+            )}
+          </CardContent>
+        </Card>
       )}
 
-      {error && <p style={{ color: '#c00' }}>错误：{error}</p>}
+      {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
     </div>
   );
 }

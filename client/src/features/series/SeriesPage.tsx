@@ -9,6 +9,10 @@ import {
   type SeriesView,
   type VisualStyleView,
 } from '../../lib/api';
+import { Button } from '../../components/ui/button';
+import { Input } from '../../components/ui/input';
+import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/card';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table';
 
 /**
  * 系列化生产（M6 / FR-12）：
@@ -154,178 +158,216 @@ export function SeriesPage() {
     }
   }
 
-  return (
-    <div style={{ maxWidth: 960, margin: '0 auto', padding: 24 }}>
-      <p><Link to="/">← 返回工作台</Link> · <Link to="/settings">设置</Link> · <Link to="/runs">运行记录</Link></p>
-      <h1>系列化生产</h1>
-      <p style={{ color: '#666' }}>
-        系列统一画风与资产库；剧集独立分镜但跨集复用角色/场景锚点。按集批量生成只处理已有已批准规格的剧集，逐镜审批门不变。
-      </p>
+  const field = 'flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring';
 
-      <section style={{ marginBottom: 24 }}>
-        <h2>创建系列</h2>
-        <label>标题：<input value={newSeries.title} onChange={(e) => setNewSeries({ ...newSeries, title: e.target.value })} /></label>{' '}
-        <label>类型：<input value={newSeries.genre} onChange={(e) => setNewSeries({ ...newSeries, genre: e.target.value })} /></label>{' '}
-        <label>
-          画风：
-          <select value={newSeries.style} onChange={(e) => setNewSeries({ ...newSeries, style: e.target.value })}>
+  return (
+    <div className="mx-auto max-w-5xl space-y-6 p-6">
+      <nav className="flex gap-4 text-sm">
+        <Link to="/" className="text-primary hover:underline">← 返回工作台</Link>
+        <Link to="/settings" className="text-primary hover:underline">设置</Link>
+        <Link to="/runs" className="text-primary hover:underline">运行记录</Link>
+      </nav>
+
+      <header className="space-y-2">
+        <h1 className="text-2xl font-semibold tracking-tight">系列化生产</h1>
+        <p className="text-sm text-muted-foreground">
+          系列统一画风与资产库；剧集独立分镜但跨集复用角色/场景锚点。按集批量生成只处理已有已批准规格的剧集，逐镜审批门不变。
+        </p>
+      </header>
+
+      {/* 创建系列 */}
+      <Card>
+        <CardHeader>
+          <CardTitle>创建系列</CardTitle>
+        </CardHeader>
+        <CardContent className="flex flex-wrap items-center gap-2">
+          <Input value={newSeries.title} onChange={(e) => setNewSeries({ ...newSeries, title: e.target.value })} placeholder="标题" className="w-48" />
+          <Input value={newSeries.genre} onChange={(e) => setNewSeries({ ...newSeries, genre: e.target.value })} placeholder="类型" className="w-40" />
+          <select value={newSeries.style} onChange={(e) => setNewSeries({ ...newSeries, style: e.target.value })} className={field + ' w-56'}>
             {styles.map((s) => <option key={s.id} value={s.id}>{s.name}（{s.id}）</option>)}
           </select>
-        </label>{' '}
-        <button onClick={() => void handleCreateSeries()} disabled={busy || !newSeries.title.trim()}>创建</button>
-      </section>
+          <Button onClick={() => void handleCreateSeries()} disabled={busy || !newSeries.title.trim()}>创建</Button>
+        </CardContent>
+      </Card>
 
-      <section>
-        <h2>系列列表（{series.length}）</h2>
-        <select value={selectedId} onChange={(e) => setSelectedId(e.target.value)} style={{ minWidth: 320 }}>
-          <option value="">（选择系列…）</option>
-          {series.map((s) => (
-            <option key={s.id} value={s.id}>{s.title} — {s.style}（{s.status}）</option>
-          ))}
-        </select>
-      </section>
+      {/* 系列列表 */}
+      <Card>
+        <CardHeader>
+          <CardTitle>系列列表（{series.length}）</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <select value={selectedId} onChange={(e) => setSelectedId(e.target.value)} className={field + ' min-w-80'}>
+            <option value="">（选择系列…）</option>
+            {series.map((s) => (
+              <option key={s.id} value={s.id}>{s.title} — {s.style}（{s.status}）</option>
+            ))}
+          </select>
+        </CardContent>
+      </Card>
 
       {detail && (
         <>
-          <section style={{ marginTop: 20 }}>
-            <h2>剧集（{detail.episodes.length}）</h2>
-            {detail.episodes.length === 0 ? (
-              <p style={{ color: '#999' }}>暂无剧集</p>
-            ) : (
-              <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-                <thead>
-                  <tr style={{ textAlign: 'left' }}>
-                    <th>集数</th><th>标题</th><th>关联项目</th><th>状态</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {detail.episodes.map((e) => (
-                    <tr key={e.id} style={{ borderTop: '1px solid #eee' }}>
-                      <td>{e.index}</td><td>{e.title}</td>
-                      <td style={{ fontFamily: 'monospace', fontSize: 12 }}>{e.projectId}</td>
-                      <td>{e.status}</td>
-                    </tr>
+          {/* 剧集 */}
+          <Card>
+            <CardHeader>
+              <CardTitle>剧集（{detail.episodes.length}）</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {detail.episodes.length === 0 ? (
+                <p className="text-sm text-muted-foreground">暂无剧集</p>
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>集数</TableHead>
+                      <TableHead>标题</TableHead>
+                      <TableHead>关联项目</TableHead>
+                      <TableHead>状态</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {detail.episodes.map((e) => (
+                      <TableRow key={e.id}>
+                        <TableCell>{e.index}</TableCell>
+                        <TableCell>{e.title}</TableCell>
+                        <TableCell className="font-mono text-xs">{e.projectId}</TableCell>
+                        <TableCell>{e.status}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              )}
+              <div className="flex flex-wrap items-center gap-2">
+                <Input value={episode.index} onChange={(e) => setEpisode({ ...episode, index: e.target.value })} className="w-20" placeholder="集数" />
+                <Input value={episode.title} onChange={(e) => setEpisode({ ...episode, title: e.target.value })} placeholder="标题" className="w-48" />
+                <Input value={episode.synopsis} onChange={(e) => setEpisode({ ...episode, synopsis: e.target.value })} placeholder="梗概" className="w-72" />
+                <Button variant="secondary" onClick={() => void handleCreateEpisode()} disabled={busy}>添加剧集</Button>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* 跨集复用上下文 */}
+          <Card>
+            <CardHeader>
+              <CardTitle>跨集复用上下文</CardTitle>
+            </CardHeader>
+            <CardContent>
+              {reuse ? (
+                <div className="space-y-1 text-sm">
+                  <p>画风：{reuse.style} · 锚点来源规格：{reuse.specId ?? '尚无已批准规格'}</p>
+                  <p>角色：{reuse.characters.map((c) => String(c.name ?? c.id)).join('、') || '—'}</p>
+                  <p>场景：{reuse.locations.map((l) => String(l.name ?? l.id)).join('、') || '—'}</p>
+                  <p>角色资产：{reuse.characterAssets.map((a) => `${a.characterId}/${a.kind}`).join('、') || '—'}</p>
+                  <p>提示词前缀：{reuse.promptPrefix ?? '—'}</p>
+                </div>
+              ) : <p className="text-sm text-muted-foreground">加载失败</p>}
+            </CardContent>
+          </Card>
+
+          {/* 一致性校验 */}
+          <Card>
+            <CardHeader>
+              <CardTitle>跨集一致性校验</CardTitle>
+            </CardHeader>
+            <CardContent>
+              {consistency ? (
+                <div className="space-y-2 text-sm">
+                  <p>
+                    结果：
+                    <strong className={consistency.consistent ? 'text-success' : 'text-destructive'}>
+                      {consistency.consistent ? '一致' : '存在漂移'}
+                    </strong>
+                    {' · '}已校验 {consistency.checkedEpisodes.length} 集
+                    {consistency.verified ? '' : '（不足两集，跨集对比不充分）'}
+                  </p>
+                  {consistency.issues.map((issue) => (
+                    <p key={issue.code} className="text-destructive">[{issue.code}] {issue.message}</p>
                   ))}
-                </tbody>
-              </table>
-            )}
-            <div style={{ marginTop: 8, background: '#f7f7f7', padding: 12, borderRadius: 4 }}>
-              <label>集数：<input value={episode.index} onChange={(e) => setEpisode({ ...episode, index: e.target.value })} size={4} /></label>{' '}
-              <label>标题：<input value={episode.title} onChange={(e) => setEpisode({ ...episode, title: e.target.value })} /></label>{' '}
-              <label>梗概：<input value={episode.synopsis} onChange={(e) => setEpisode({ ...episode, synopsis: e.target.value })} size={40} /></label>{' '}
-              <button onClick={() => void handleCreateEpisode()} disabled={busy}>添加剧集</button>
-            </div>
-          </section>
+                  {consistency.warnings.map((warning) => (
+                    <p key={warning.code} className="text-warning">[提醒] {warning.message}</p>
+                  ))}
+                  {consistency.issues.length === 0 && consistency.warnings.length === 0 && (
+                    <p className="text-success">画风、角色形象锚点与资产复用均未发现漂移。</p>
+                  )}
+                </div>
+              ) : <p className="text-sm text-muted-foreground">加载失败</p>}
+            </CardContent>
+          </Card>
 
-          <section style={{ marginTop: 20 }}>
-            <h2>跨集复用上下文</h2>
-            {reuse ? (
-              <div style={{ background: '#f7f7f7', padding: 12, borderRadius: 4, fontSize: 13 }}>
-                <p>画风：{reuse.style} · 锚点来源规格：{reuse.specId ?? '尚无已批准规格'}</p>
-                <p>角色：{reuse.characters.map((c) => String(c.name ?? c.id)).join('、') || '—'}</p>
-                <p>场景：{reuse.locations.map((l) => String(l.name ?? l.id)).join('、') || '—'}</p>
-                <p>角色资产：{reuse.characterAssets.map((a) => `${a.characterId}/${a.kind}`).join('、') || '—'}</p>
-                <p>提示词前缀：{reuse.promptPrefix ?? '—'}</p>
-              </div>
-            ) : <p style={{ color: '#999' }}>加载失败</p>}
-          </section>
-
-          <section style={{ marginTop: 20 }}>
-            <h2>跨集一致性校验</h2>
-            {consistency ? (
-              <div style={{ background: '#f7f7f7', padding: 12, borderRadius: 4, fontSize: 13 }}>
-                <p>
-                  结果：<strong style={{ color: consistency.consistent ? '#070' : '#c00' }}>
-                    {consistency.consistent ? '一致' : '存在漂移'}
-                  </strong>
-                  {' · '}已校验 {consistency.checkedEpisodes.length} 集
-                  {consistency.verified ? '' : '（不足两集，跨集对比不充分）'}
-                </p>
-                {consistency.issues.map((issue) => (
-                  <p key={issue.code} style={{ color: '#c00' }}>
-                    [{issue.code}] {issue.message}
-                  </p>
-                ))}
-                {consistency.warnings.map((warning) => (
-                  <p key={warning.code} style={{ color: '#a60' }}>
-                    [提醒] {warning.message}
-                  </p>
-                ))}
-                {consistency.issues.length === 0 && consistency.warnings.length === 0 && (
-                  <p style={{ color: '#070' }}>画风、角色形象锚点与资产复用均未发现漂移。</p>
-                )}
-              </div>
-            ) : <p style={{ color: '#999' }}>加载失败</p>}
-          </section>
-
-          <section style={{ marginTop: 20 }}>
-            <h2>资产库（{detail.props.length}）</h2>
-            {detail.props.length === 0 ? (
-              <p style={{ color: '#999' }}>暂无资产</p>
-            ) : (
-              <ul>
-                {detail.props.map((p) => (
-                  <li key={p.id}>[{p.kind}] {p.name} — {p.description} {p.referenceImageUrl ? `· ${p.referenceImageUrl}` : ''}</li>
-                ))}
-              </ul>
-            )}
-            <div style={{ background: '#f7f7f7', padding: 12, borderRadius: 4 }}>
-              <label>
-                类型：
-                <select value={prop.kind} onChange={(e) => setProp({ ...prop, kind: e.target.value })}>
+          {/* 资产库 */}
+          <Card>
+            <CardHeader>
+              <CardTitle>资产库（{detail.props.length}）</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {detail.props.length === 0 ? (
+                <p className="text-sm text-muted-foreground">暂无资产</p>
+              ) : (
+                <ul className="space-y-1 text-sm">
+                  {detail.props.map((p) => (
+                    <li key={p.id}>[{p.kind}] {p.name} — {p.description} {p.referenceImageUrl ? `· ${p.referenceImageUrl}` : ''}</li>
+                  ))}
+                </ul>
+              )}
+              <div className="flex flex-wrap items-center gap-2">
+                <select value={prop.kind} onChange={(e) => setProp({ ...prop, kind: e.target.value })} className={field + ' w-32'}>
                   {['prop', 'costume', 'scene', 'vehicle', 'other'].map((k) => <option key={k} value={k}>{k}</option>)}
                 </select>
-              </label>{' '}
-              <label>名称：<input value={prop.name} onChange={(e) => setProp({ ...prop, name: e.target.value })} /></label>{' '}
-              <label>描述：<input value={prop.description} onChange={(e) => setProp({ ...prop, description: e.target.value })} size={30} /></label>{' '}
-              <label>参考图 URL：<input value={prop.referenceImageUrl} onChange={(e) => setProp({ ...prop, referenceImageUrl: e.target.value })} size={30} /></label>{' '}
-              <label>标签（逗号分隔）：<input value={prop.tags} onChange={(e) => setProp({ ...prop, tags: e.target.value })} size={20} /></label>{' '}
-              <button onClick={() => void handleCreateProp()} disabled={busy}>添加资产</button>
-            </div>
-          </section>
+                <Input value={prop.name} onChange={(e) => setProp({ ...prop, name: e.target.value })} placeholder="名称" className="w-40" />
+                <Input value={prop.description} onChange={(e) => setProp({ ...prop, description: e.target.value })} placeholder="描述" className="w-64" />
+                <Input value={prop.referenceImageUrl} onChange={(e) => setProp({ ...prop, referenceImageUrl: e.target.value })} placeholder="参考图 URL" className="w-64" />
+                <Input value={prop.tags} onChange={(e) => setProp({ ...prop, tags: e.target.value })} placeholder="标签（逗号分隔）" className="w-44" />
+                <Button variant="secondary" onClick={() => void handleCreateProp()} disabled={busy}>添加资产</Button>
+              </div>
+            </CardContent>
+          </Card>
 
-          <section style={{ marginTop: 20, padding: 12, border: '1px solid #ddd', borderRadius: 4 }}>
-            <h2>按集批量</h2>
-            <label>
-              输出比例：
-              <select value={aspectRatio} onChange={(e) => setAspectRatio(e.target.value as '16:9' | '9:16')}>
-                <option value="16:9">16:9 横屏</option>
-                <option value="9:16">9:16 竖屏</option>
-              </select>
-            </label>{' '}
-            <button onClick={() => void handleBatch('generate')} disabled={busy}>批量生成（已批准规格）</button>{' '}
-            <button onClick={() => void handleBatch('export')} disabled={busy}>批量导出（真实产物落盘）</button>
-            {results && (
-              <ul style={{ fontSize: 13 }}>
-                {results.map((r) => (
-                  <li key={r.id}>
-                    第 {r.index} 集 {r.title}：{r.action ?? r.status}
-                    {r.runId && ` · run=${r.runId}`}
-                    {r.reason && ` · ${r.reason}`}
-                    {r.artifacts
-                      ? ` · 落盘 ${r.exportedCount ?? 0}/${r.artifacts.length}`
-                      : r.outputs && ` · 产物 ${r.outputs.length} 个`}
-                    {r.totalCost !== undefined && ` · 消耗 ${r.totalCost.toFixed(4)}`}
-                    {r.exportPath && (
-                      <div style={{ fontFamily: 'monospace', fontSize: 11, color: '#555' }}>
-                        {r.exportPath}
-                        {r.artifacts?.map((a) => (
-                          <div key={a.renderJobId}>
-                            {a.exportStatus === 'exported' ? a.relativePath : `${a.exportStatus}: ${a.reason}`}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
+          {/* 按集批量 */}
+          <Card>
+            <CardHeader>
+              <CardTitle>按集批量</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <select value={aspectRatio} onChange={(e) => setAspectRatio(e.target.value as '16:9' | '9:16')} className={field + ' w-40'}>
+                  <option value="16:9">16:9 横屏</option>
+                  <option value="9:16">9:16 竖屏</option>
+                </select>
+                <Button onClick={() => void handleBatch('generate')} disabled={busy}>批量生成（已批准规格）</Button>
+                <Button variant="outline" onClick={() => void handleBatch('export')} disabled={busy}>批量导出（真实产物落盘）</Button>
+              </div>
+              {results && (
+                <ul className="space-y-2 text-sm">
+                  {results.map((r) => (
+                    <li key={r.id}>
+                      第 {r.index} 集 {r.title}：{r.action ?? r.status}
+                      {r.runId && ` · run=${r.runId}`}
+                      {r.reason && ` · ${r.reason}`}
+                      {r.artifacts
+                        ? ` · 落盘 ${r.exportedCount ?? 0}/${r.artifacts.length}`
+                        : r.outputs && ` · 产物 ${r.outputs.length} 个`}
+                      {r.totalCost !== undefined && ` · 消耗 ${r.totalCost.toFixed(4)}`}
+                      {r.exportPath && (
+                        <div className="font-mono text-xs text-muted-foreground">
+                          {r.exportPath}
+                          {r.artifacts?.map((a) => (
+                            <div key={a.renderJobId}>
+                              {a.exportStatus === 'exported' ? a.relativePath : `${a.exportStatus}: ${a.reason}`}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </CardContent>
+          </Card>
         </>
       )}
 
-      {notice && <p style={{ color: '#070' }}>{notice}</p>}
-      {error && <p style={{ color: '#c00' }}>错误：{error}</p>}
+      {notice && <p className="text-sm text-success">{notice}</p>}
+      {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
     </div>
   );
 }

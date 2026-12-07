@@ -8,6 +8,10 @@ import {
   type ProviderConfigView,
   type ProviderPresetView,
 } from '../../lib/api';
+import { Button } from '../../components/ui/button';
+import { Input } from '../../components/ui/input';
+import { Textarea } from '../../components/ui/textarea';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../components/ui/card';
 
 /**
  * 设置页（M5 自定义模式）：
@@ -72,7 +76,7 @@ export function SettingsPage() {
     setError(null);
     try {
       const ref = await creds.save(keyName, keyValue);
-      setKeyValue(''); // 明文只在提交的瞬间存在，不留在组件状态里
+      setKeyValue('');
       setSavedRefs(await creds.list());
       setNotice(`已加密保存 ${ref.apiKeyRef}；重启应用后 worker 才会拿到该环境变量`);
     } catch (e) {
@@ -91,7 +95,6 @@ export function SettingsPage() {
   const rolePresets = presets.filter((p) => p.roles.includes(role));
   const current = configs.find((c) => c.role === role);
 
-  // 切换角色时把表单预填为该角色当前配置 / 首个预设
   function chooseRole(next: string) {
     setRole(next);
     const cfg = configs.find((c) => c.role === next);
@@ -220,158 +223,199 @@ export function SettingsPage() {
     }
   }
 
+  const field = 'flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring';
+
   return (
-    <div style={{ maxWidth: 880, margin: '0 auto', padding: 24 }}>
-      <p><Link to="/">← 返回工作台</Link> · <Link to="/runs">运行记录</Link></p>
-      <h1>设置：自定义模式</h1>
-      <p style={{ color: '#666' }}>
-        理解 / 图像 / 视频三种能力独立接入。明文 Key 永不经过本页：这里只填写环境变量引用名（如 <code>env:IMAGE_API_KEY</code>）。
-      </p>
+    <div className="mx-auto max-w-4xl space-y-6 p-6">
+      <nav className="flex gap-4 text-sm">
+        <Link to="/" className="text-primary hover:underline">← 返回工作台</Link>
+        <Link to="/runs" className="text-primary hover:underline">运行记录</Link>
+      </nav>
 
-      {creds ? (
-        <section style={{ marginBottom: 24, padding: 12, border: '1px solid #ddd', borderRadius: 4 }}>
-          <h2>本机 API Key（加密保存）</h2>
-          <p style={{ color: '#666', fontSize: 12 }}>
-            明文只经主进程 DPAPI 加密后落盘；下方选择 provider 时只填引用名。保存后需重启应用，worker 才会拿到新环境变量。
-          </p>
-          <label>
-            变量名：
-            <select value={keyName} onChange={(e) => setKeyName(e.target.value)}>
-              <option value="LLM_API_KEY">LLM_API_KEY</option>
-              <option value="IMAGE_API_KEY">IMAGE_API_KEY</option>
-              <option value="VIDEO_API_KEY">VIDEO_API_KEY</option>
-            </select>
-          </label>{' '}
-          <label>
-            Key：
-            <input type="password" value={keyValue} onChange={(e) => setKeyValue(e.target.value)} size={40} placeholder="粘贴一次，不回显" />
-          </label>{' '}
-          <button onClick={() => void handleSaveKey()} disabled={busy || !keyValue.trim()}>加密保存</button>
-          {savedRefs.length > 0 && (
-            <ul style={{ marginTop: 8 }}>
-              {savedRefs.map((r) => (
-                <li key={r.name}>
-                  {r.apiKeyRef}{' '}
-                  <button onClick={() => void handleRemoveKey(r.name)} disabled={busy}>删除</button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      ) : (
-        <p style={{ color: '#666', background: '#fffbe6', padding: 12 }}>
-          Web / 开发模式没有本机凭证库：请在<strong>启动 worker 的终端</strong>里先设置环境变量（如 <code>$env:LLM_API_KEY='...'</code>），再启动 worker；设置页只填引用名 <code>env:LLM_API_KEY</code>。
+      <header className="space-y-2">
+        <h1 className="text-2xl font-semibold tracking-tight">设置：自定义模式</h1>
+        <p className="text-sm text-muted-foreground">
+          理解 / 图像 / 视频三种能力独立接入。明文 Key 永不经过本页：这里只填写环境变量引用名（如 <code className="rounded bg-muted px-1">env:IMAGE_API_KEY</code>）。
         </p>
-      )}
+      </header>
 
-      <section style={{ marginBottom: 32 }}>
-        <h2>能力分层配置</h2>
-        <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: 12 }}>
-          <thead>
-            <tr style={{ textAlign: 'left' }}>
-              <th>角色</th><th>当前 provider</th><th>模型</th><th>密钥引用</th><th>状态</th>
-            </tr>
-          </thead>
-          <tbody>
-            {configs.map((c) => (
-              <tr key={c.role}>
-                <td>{c.role}</td><td>{c.provider}</td><td>{c.modelName}</td>
-                <td>{c.apiKeyRef ?? '—'}</td><td>{c.enabled ? '已启用' : 'mock 回退'}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      {/* 本机凭证 */}
+      <Card>
+        <CardHeader>
+          <CardTitle>本机 API Key（加密保存）</CardTitle>
+          <CardDescription>
+            明文只经主进程 DPAPI 加密后落盘；下方选择 provider 时只填引用名。
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {creds ? (
+            <>
+              <div className="flex flex-wrap items-center gap-2">
+                <select value={keyName} onChange={(e) => setKeyName(e.target.value)} className={field}>
+                  <option value="LLM_API_KEY">LLM_API_KEY</option>
+                  <option value="IMAGE_API_KEY">IMAGE_API_KEY</option>
+                  <option value="VIDEO_API_KEY">VIDEO_API_KEY</option>
+                </select>
+                <Input
+                  type="password"
+                  value={keyValue}
+                  onChange={(e) => setKeyValue(e.target.value)}
+                  placeholder="粘贴一次，不回显"
+                  className="max-w-xs"
+                />
+                <Button onClick={() => void handleSaveKey()} disabled={busy || !keyValue.trim()}>
+                  加密保存
+                </Button>
+              </div>
+              {savedRefs.length > 0 && (
+                <ul className="space-y-1 text-sm">
+                  {savedRefs.map((r) => (
+                    <li key={r.name} className="flex items-center gap-2">
+                      <span className="font-mono text-xs">{r.apiKeyRef}</span>
+                      <Button variant="ghost" size="sm" onClick={() => void handleRemoveKey(r.name)} disabled={busy}>
+                        删除
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
+          ) : (
+            <p className="text-sm text-warning">
+              Web / 开发模式没有本机凭证库：请在<strong>启动 worker 的终端</strong>里先设置环境变量，再启动 worker；设置页只填引用名 <code className="rounded bg-muted px-1">env:LLM_API_KEY</code>。
+            </p>
+          )}
+        </CardContent>
+      </Card>
 
-        <div style={{ background: '#f7f7f7', padding: 12, borderRadius: 4 }}>
-          <label>
-            角色：
-            <select value={role} onChange={(e) => chooseRole(e.target.value)}>
+      {/* 能力分层配置 */}
+      <Card>
+        <CardHeader>
+          <CardTitle>能力分层配置</CardTitle>
+          <CardDescription>理解 / 图像 / 视频三种能力独立选择 provider</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b text-left">
+                  <th className="h-10 px-2 font-medium text-muted-foreground">角色</th>
+                  <th className="h-10 px-2 font-medium text-muted-foreground">当前 provider</th>
+                  <th className="h-10 px-2 font-medium text-muted-foreground">模型</th>
+                  <th className="h-10 px-2 font-medium text-muted-foreground">密钥引用</th>
+                  <th className="h-10 px-2 font-medium text-muted-foreground">状态</th>
+                </tr>
+              </thead>
+              <tbody>
+                {configs.map((c) => (
+                  <tr key={c.role} className="border-b">
+                    <td className="p-2">{c.role}</td>
+                    <td className="p-2">{c.provider}</td>
+                    <td className="p-2">{c.modelName}</td>
+                    <td className="p-2 font-mono text-xs">{c.apiKeyRef ?? '—'}</td>
+                    <td className="p-2">{c.enabled ? '已启用' : 'mock 回退'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <select value={role} onChange={(e) => chooseRole(e.target.value)} className={field}>
               <option value="llm">理解（LLM）</option>
               <option value="image">图像</option>
               <option value="video">视频</option>
             </select>
-          </label>{' '}
-          <label>
-            provider：
-            <select value={providerId} onChange={(e) => setProviderId(e.target.value)}>
+            <select value={providerId} onChange={(e) => setProviderId(e.target.value)} className={field}>
               <option value="">（选择…）</option>
               {rolePresets.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
-          </label>{' '}
-          <label>模型：<input value={model} onChange={(e) => setModel(e.target.value)} size={20} /></label>{' '}
-          <label>Base URL：<input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} size={24} /></label>{' '}
-          <label>密钥引用：<input value={apiKeyRef} onChange={(e) => setApiKeyRef(e.target.value)} placeholder="env:IMAGE_API_KEY" size={22} /></label>{' '}
-          <button onClick={() => void handleSelectProvider()} disabled={busy}>保存选择</button>{' '}
-          <button onClick={() => void handleTestLlm()} disabled={busy}>测试 LLM Key</button>
-          {llmTestResult && <pre style={{ whiteSpace: 'pre-wrap', fontSize: 12 }}>{llmTestResult}</pre>}
-          <p style={{ color: '#999', fontSize: 12 }}>
+            <Input value={model} onChange={(e) => setModel(e.target.value)} placeholder="模型" className="w-40" />
+            <Input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="Base URL" className="w-56" />
+            <Input value={apiKeyRef} onChange={(e) => setApiKeyRef(e.target.value)} placeholder="env:IMAGE_API_KEY" className="w-48" />
+            <Button onClick={() => void handleSelectProvider()} disabled={busy}>保存选择</Button>
+            <Button variant="outline" onClick={() => void handleTestLlm()} disabled={busy}>测试 LLM Key</Button>
+          </div>
+          {llmTestResult && <pre className="whitespace-pre-wrap text-xs">{llmTestResult}</pre>}
+          <p className="text-xs text-muted-foreground">
             当前角色能力：{current?.capabilities.join(', ') || '—'}
             {providerId && rolePresets.find((p) => p.id === providerId)?.note
               && ` · ${rolePresets.find((p) => p.id === providerId)?.note}`}
           </p>
-        </div>
-      </section>
+        </CardContent>
+      </Card>
 
-      <section>
-        <h2>自定义协议</h2>
-        <p style={{ color: '#666' }}>
-          可编辑模板：填写 Base URL、鉴权方式、请求/响应映射、能力声明与单价；注册后可「测试连接」。
-        </p>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 12 }}>
-          <label>协议 ID：<input value={form.id} onChange={(e) => setForm({ ...form, id: e.target.value })} /></label>
-          <label>名称：<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
-          <label>
-            Base URL：<input value={form.baseUrl} onChange={(e) => setForm({ ...form, baseUrl: e.target.value })} />
-          </label>
-          <label>
-            鉴权：
-            <select value={form.authScheme} onChange={(e) => setForm({ ...form, authScheme: e.target.value as AuthScheme })}>
-              <option value="bearer">bearer</option>
-              <option value="header">header</option>
-              <option value="none">none</option>
-            </select>
-          </label>
-          <label>备用协议链（逗号分隔）：
-            <input value={form.fallbackProtocolIds} onChange={(e) => setForm({ ...form, fallbackProtocolIds: e.target.value })} />
-          </label>
-          <div>
-            <label><input type="checkbox" checked={form.supportsRefImages} onChange={(e) => setForm({ ...form, supportsRefImages: e.target.checked })} /> 支持参考图</label>{' '}
-            <label><input type="checkbox" checked={form.supportsImageToVideo} onChange={(e) => setForm({ ...form, supportsImageToVideo: e.target.checked })} /> 图生视频</label>{' '}
-            <label><input type="checkbox" checked={form.supportsInpainting} onChange={(e) => setForm({ ...form, supportsInpainting: e.target.checked })} /> 局部重绘</label>
+      {/* 自定义协议 */}
+      <Card>
+        <CardHeader>
+          <CardTitle>自定义协议</CardTitle>
+          <CardDescription>
+            可编辑模板：填写 Base URL、鉴权方式、请求/响应映射、能力声明与单价；注册后可「测试连接」。
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <label className="text-sm">协议 ID：<Input value={form.id} onChange={(e) => setForm({ ...form, id: e.target.value })} /></label>
+            <label className="text-sm">名称：<Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
+            <label className="text-sm">
+              Base URL：<Input value={form.baseUrl} onChange={(e) => setForm({ ...form, baseUrl: e.target.value })} />
+            </label>
+            <label className="text-sm">
+              鉴权：
+              <select value={form.authScheme} onChange={(e) => setForm({ ...form, authScheme: e.target.value as AuthScheme })} className={field}>
+                <option value="bearer">bearer</option>
+                <option value="header">header</option>
+                <option value="none">none</option>
+              </select>
+            </label>
+            <label className="text-sm">
+              备用协议链（逗号分隔）：<Input value={form.fallbackProtocolIds} onChange={(e) => setForm({ ...form, fallbackProtocolIds: e.target.value })} />
+            </label>
+            <div className="flex flex-wrap items-center gap-3 text-sm">
+              <label className="flex items-center gap-1.5">
+                <input type="checkbox" checked={form.supportsRefImages} onChange={(e) => setForm({ ...form, supportsRefImages: e.target.checked })} /> 参考图
+              </label>
+              <label className="flex items-center gap-1.5">
+                <input type="checkbox" checked={form.supportsImageToVideo} onChange={(e) => setForm({ ...form, supportsImageToVideo: e.target.checked })} /> 图生视频
+              </label>
+              <label className="flex items-center gap-1.5">
+                <input type="checkbox" checked={form.supportsInpainting} onChange={(e) => setForm({ ...form, supportsInpainting: e.target.checked })} /> 局部重绘
+              </label>
+            </div>
           </div>
-        </div>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-          <label>请求映射（JSON）：
-            <textarea rows={5} value={form.requestMapping} onChange={(e) => setForm({ ...form, requestMapping: e.target.value })} style={{ width: '100%', fontFamily: 'monospace' }} />
-          </label>
-          <label>响应映射（JSON）：
-            <textarea rows={5} value={form.responseMapping} onChange={(e) => setForm({ ...form, responseMapping: e.target.value })} style={{ width: '100%', fontFamily: 'monospace' }} />
-          </label>
-        </div>
-        <button onClick={() => void handleRegister()} disabled={busy} style={{ marginTop: 8 }}>注册协议</button>
 
-        <h3>协议列表（{protocols.length}）</h3>
-        {protocols.length === 0 ? (
-          <p style={{ color: '#999' }}>暂无协议</p>
-        ) : (
-          <ul>
-            {protocols.map((p) => (
-              <li key={p.id} style={{ marginBottom: 8 }}>
-                <strong>{p.name}</strong>（{p.id}，{p.mode}，{p.authScheme}）— {p.baseUrl}
-                {' '}
-                <button onClick={() => void handleTest(p.id)} disabled={busy}>测试连接</button>
-                {p.mode === 'custom' && (
-                  <button onClick={() => void handleDelete(p.id)} disabled={busy} style={{ marginLeft: 6 }}>删除</button>
-                )}
-                {testResults[p.id] && <pre style={{ whiteSpace: 'pre-wrap', fontSize: 12 }}>{testResults[p.id]}</pre>}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <label className="text-sm">请求映射（JSON）：<Textarea rows={5} value={form.requestMapping} onChange={(e) => setForm({ ...form, requestMapping: e.target.value })} className="font-mono" /></label>
+            <label className="text-sm">响应映射（JSON）：<Textarea rows={5} value={form.responseMapping} onChange={(e) => setForm({ ...form, responseMapping: e.target.value })} className="font-mono" /></label>
+          </div>
+          <Button onClick={() => void handleRegister()} disabled={busy}>注册协议</Button>
 
-      {notice && <p style={{ color: '#070' }}>{notice}</p>}
-      {error && <p style={{ color: '#c00' }}>错误：{error}</p>}
+          <div>
+            <h3 className="mb-2 text-sm font-medium">协议列表（{protocols.length}）</h3>
+            {protocols.length === 0 ? (
+              <p className="text-sm text-muted-foreground">暂无协议</p>
+            ) : (
+              <ul className="space-y-2">
+                {protocols.map((p) => (
+                  <li key={p.id} className="flex flex-wrap items-center gap-2 text-sm">
+                    <strong className="font-medium">{p.name}</strong>
+                    <span className="font-mono text-xs text-muted-foreground">({p.id}，{p.mode}，{p.authScheme})</span>
+                    <span className="text-xs text-muted-foreground">{p.baseUrl}</span>
+                    <Button variant="outline" size="sm" onClick={() => void handleTest(p.id)} disabled={busy}>测试连接</Button>
+                    {p.mode === 'custom' && (
+                      <Button variant="ghost" size="sm" onClick={() => void handleDelete(p.id)} disabled={busy}>删除</Button>
+                    )}
+                    {testResults[p.id] && <pre className="w-full whitespace-pre-wrap text-xs">{testResults[p.id]}</pre>}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </CardContent>
+      </Card>
+
+      {notice && <p className="text-sm text-success">{notice}</p>}
+      {error && <p className="text-sm text-destructive" role="alert">错误：{error}</p>}
     </div>
   );
 }

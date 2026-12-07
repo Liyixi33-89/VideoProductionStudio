@@ -1,10 +1,15 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, type BudgetView, type SpecVersionView } from '../../lib/api';
+import { Button } from '../../components/ui/button';
+import { Input } from '../../components/ui/input';
+import { Textarea } from '../../components/ui/textarea';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../components/ui/card';
+import { Badge } from '../../components/ui/badge';
 
 /**
  * 工作台：输入创意 → 生成规格草稿 → 查看快照列表；并显示项目预算（M5）。
- * 骨架版：聚焦 M1 对话收敛与规格确认链路，UI 从简。
+ * 迭代一 UI 样板：Tailwind + shadcn/ui + design tokens，替代内联 style。
  */
 export function WorkspacePage() {
   const projectId = 'demo-project';
@@ -68,83 +73,149 @@ export function WorkspacePage() {
     }
   }
 
+  const statusVariant = (status: string) => {
+    if (status === 'APPROVED') return 'text-success border-success/30 bg-success/10';
+    if (status === 'SUPERSEDED') return 'text-muted-foreground border-border bg-muted';
+    return 'text-warning border-warning/30 bg-warning/10';
+  };
+
   return (
-    <div style={{ maxWidth: 720, margin: '0 auto', padding: 24 }}>
-      <h1>Video Production Studio 工作台</h1>
-      <p style={{ color: '#666' }}>
-        M1 骨架：对话收敛 → 规格快照 → 人工确认 ·{' '}
-        <Link to="/settings">设置（自定义模式）</Link> · <Link to="/runs">运行记录</Link> · <Link to="/series">系列化生产</Link>
-      </p>
+    <div className="mx-auto max-w-3xl space-y-6 p-6">
+      <header className="space-y-2">
+        <h1 className="text-2xl font-semibold tracking-tight">Video Production Studio</h1>
+        <p className="text-sm text-muted-foreground">
+          对话收敛 → 规格快照 → 人工确认
+        </p>
+        <nav className="flex gap-4 text-sm">
+          <Link to="/settings" className="text-primary hover:underline">设置</Link>
+          <Link to="/runs" className="text-primary hover:underline">运行记录</Link>
+          <Link to="/series" className="text-primary hover:underline">系列化生产</Link>
+        </nav>
+      </header>
 
-      <div style={{ marginBottom: 16 }}>
-        <label style={{ marginRight: 8 }}>
-          产线：
-          <select value={kind} onChange={(e) => setKind(e.target.value as 'drama' | 'manga')}>
-            <option value="drama">短剧</option>
-            <option value="manga">动漫</option>
-          </select>
-        </label>
-      </div>
+      <Card>
+        <CardHeader>
+          <CardTitle>创作新内容</CardTitle>
+          <CardDescription>输入创意或剧本，AI 收敛为结构化规格草稿</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="flex items-center gap-4">
+            <label className="flex items-center gap-2 text-sm">
+              产线
+              <select
+                value={kind}
+                onChange={(e) => setKind(e.target.value as 'drama' | 'manga')}
+                className="h-9 rounded-md border border-input bg-transparent px-3 text-sm"
+              >
+                <option value="drama">短剧</option>
+                <option value="manga">动漫</option>
+              </select>
+            </label>
+          </div>
+          <Textarea
+            value={idea}
+            onChange={(e) => setIdea(e.target.value)}
+            placeholder="输入创意或剧本，例如：一个都市逆袭的故事…"
+            rows={4}
+          />
+          <div className="flex gap-2">
+            <Button onClick={() => void handleGenerate()} disabled={loading || !idea.trim()}>
+              {loading ? '生成中…' : '生成规格草稿'}
+            </Button>
+            <Button variant="outline" onClick={() => void refreshSpecs()}>
+              刷新快照列表
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
 
-      <textarea
-        value={idea}
-        onChange={(e) => setIdea(e.target.value)}
-        placeholder="输入创意或剧本，例如：一个都市逆袭的故事…"
-        rows={4}
-        style={{ width: '100%', marginBottom: 12, padding: 8 }}
-      />
-      <button onClick={handleGenerate} disabled={loading || !idea.trim()}>
-        {loading ? '生成中…' : '生成规格草稿'}
-      </button>
-      <button onClick={refreshSpecs} style={{ marginLeft: 8 }}>
-        刷新快照列表
-      </button>
-
-      {error && <p style={{ color: '#c00' }}>错误：{error}</p>}
-
-      <h2>规格快照</h2>
-      {specs.length === 0 ? (
-        <p style={{ color: '#999' }}>暂无快照</p>
-      ) : (
-        <ul>
-          {specs.map((s) => (
-            <li key={s.id} style={{ marginBottom: 8 }}>
-              <Link to={`/projects/${projectId}/specs/${s.id}`}>
-                版本 v{s.version}（{s.kind}）— {s.status}
-              </Link>
-            </li>
-          ))}
-        </ul>
+      {error && (
+        <p className="text-sm text-destructive" role="alert">
+          {error}
+        </p>
       )}
 
-      <h2>项目预算</h2>
-      {budget ? (
-        <div style={{ background: '#f7f7f7', padding: 12, borderRadius: 4 }}>
-          <p>
-            已消耗：<strong>{budget.spent.toFixed(4)} {budget.currency}</strong>
-            {' · '}上限：{budget.limit === null ? '未设置（不阻断任务）' : `${budget.limit} ${budget.currency}`}
-            {budget.exceeded && <strong style={{ color: '#c00' }}> · 已超限</strong>}
-          </p>
-          <label>
-            上限（留空 = 不设限）：
-            <input
-              type="number"
-              min={0}
-              step="any"
-              value={limitInput}
-              onChange={(e) => setLimitInput(e.target.value)}
-              style={{ marginLeft: 8, padding: 4 }}
-            />
-          </label>{' '}
-          <button onClick={() => void handleSaveBudget(false)} disabled={budgetBusy}>保存</button>{' '}
-          <button onClick={() => void handleSaveBudget(true)} disabled={budgetBusy || budget.limit === null}>取消上限</button>
-          <p style={{ color: '#999', fontSize: 12 }}>
-            预算只用于预估提示与消耗核对，不触发扣费；超限任务需二次确认后才继续。
-          </p>
-        </div>
-      ) : (
-        <p style={{ color: '#999' }}>预算信息加载失败，请刷新页面。</p>
-      )}
+      <Card>
+        <CardHeader>
+          <CardTitle>规格快照</CardTitle>
+          <CardDescription>已收敛的规格版本</CardDescription>
+        </CardHeader>
+        <CardContent>
+          {specs.length === 0 ? (
+            <p className="text-sm text-muted-foreground">暂无快照</p>
+          ) : (
+            <ul className="space-y-2">
+              {specs.map((s) => (
+                <li key={s.id} className="flex items-center gap-3">
+                  <Link
+                    to={`/projects/${projectId}/specs/${s.id}`}
+                    className="text-primary hover:underline"
+                  >
+                    版本 v{s.version}（{s.kind}）
+                  </Link>
+                  <Badge className={statusVariant(s.status)}>{s.status}</Badge>
+                </li>
+              ))}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>项目预算</CardTitle>
+          <CardDescription>只用于预估与消耗核对，不触发扣费</CardDescription>
+        </CardHeader>
+        <CardContent>
+          {budget ? (
+            <div className="space-y-3">
+              <p className="text-sm">
+                已消耗：
+                <strong className="font-semibold">
+                  {budget.spent.toFixed(4)} {budget.currency}
+                </strong>
+                {' · '}上限：
+                {budget.limit === null
+                  ? '未设置（不阻断任务）'
+                  : `${budget.limit} ${budget.currency}`}
+                {budget.exceeded && (
+                  <strong className="ml-2 text-destructive"> · 已超限</strong>
+                )}
+              </p>
+              <div className="flex items-center gap-2">
+                <Input
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={limitInput}
+                  onChange={(e) => setLimitInput(e.target.value)}
+                  className="w-40"
+                  placeholder="上限（留空 = 不设限）"
+                />
+                <Button
+                  variant="secondary"
+                  onClick={() => void handleSaveBudget(false)}
+                  disabled={budgetBusy}
+                >
+                  保存
+                </Button>
+                <Button
+                  variant="ghost"
+                  onClick={() => void handleSaveBudget(true)}
+                  disabled={budgetBusy || budget.limit === null}
+                >
+                  取消上限
+                </Button>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                预算只用于预估提示与消耗核对，不触发扣费；超限任务需二次确认后才继续。
+              </p>
+            </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">预算信息加载失败，请刷新页面。</p>
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
 }

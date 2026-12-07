@@ -1,0 +1,93 @@
+@import "tailwindcss";
+
+/* ============ Design Tokens（Apple HIG 风格） ============
+ * 参照 apple-design-skill 的核心：清晰、一致、可访问、深浅色。
+ * 全部通过 CSS 变量定义，Tailwind v4 用 @theme 映射。
+ */
+
+:root {
+  /* 语义色（浅色） */
+  --background: 0 0% 100%;
+  --foreground: 240 10% 8%;
+
+  --card: 0 0% 100%;
+  --card-foreground: 240 10% 8%;
+
+  --muted: 240 5% 96%;
+  --muted-foreground: 240 4% 40%;
+
+  --primary: 211 100% 50%; /* Apple 系统蓝 */
+  --primary-foreground: 0 0% 100%;
+
+  --destructive: 0 72% 51%;
+  --destructive-foreground: 0 0% 100%;
+
+  --success: 145 63% 42%;
+  --warning: 38 92% 50%;
+
+  --border: 240 6% 90%;
+  --input: 240 6% 90%;
+  --ring: 211 100% 50%;
+
+  --radius: 0.625rem;
+}
+
+.dark {
+  --background: 240 10% 6%;
+  --foreground: 0 0% 95%;
+
+  --card: 240 8% 10%;
+  --card-foreground: 0 0% 95%;
+
+  --muted: 240 6% 16%;
+  --muted-foreground: 240 4% 60%;
+
+  --primary: 211 100% 60%;
+  --primary-foreground: 0 0% 100%;
+
+  --destructive: 0 72% 61%;
+  --destructive-foreground: 0 0% 100%;
+
+  --success: 145 63% 50%;
+  --warning: 38 92% 60%;
+
+  --border: 240 6% 20%;
+  --input: 240 6% 20%;
+  --ring: 211 100% 60%;
+}
+
+@theme inline {
+  --color-background: hsl(var(--background));
+  --color-foreground: hsl(var(--foreground));
+  --color-card: hsl(var(--card));
+  --color-card-foreground: hsl(var(--card-foreground));
+  --color-muted: hsl(var(--muted));
+  --color-muted-foreground: hsl(var(--muted-foreground));
+  --color-primary: hsl(var(--primary));
+  --color-primary-foreground: hsl(var(--primary-foreground));
+  --color-destructive: hsl(var(--destructive));
+  --color-destructive-foreground: hsl(var(--destructive-foreground));
+  --color-success: hsl(var(--success));
+  --color-warning: hsl(var(--warning));
+  --color-border: hsl(var(--border));
+  --color-input: hsl(var(--input));
+  --color-ring: hsl(var(--ring));
+  --radius-lg: var(--radius);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-sm: calc(var(--radius) - 4px);
+}
+
+/* 基础：系统字体栈 + 抗锯齿（Apple HIG 排版） */
+@layer base {
+  * {
+    border-color: hsl(var(--border));
+  }
+  body {
+    background-color: hsl(var(--background));
+    color: hsl(var(--foreground));
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC",
+      "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+}
