@@ -145,16 +145,31 @@ def build_ffmpeg_slideshow_command(
 
 
 async def run_ffmpeg(command: list[str]) -> tuple[str, str]:
-    """真正执行 ffmpeg；失败时带 stderr 摘要抛 MediaEngineError。"""
-    try:
-        process = await asyncio.create_subprocess_exec(
-            *command,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        stdout, stderr = await process.communicate()
-    except (OSError, ValueError) as exc:
-        raise MediaEngineError(f"ffmpeg 启动失败: {exc}") from exc
+    """真正执行 ffmpeg；失败时带 stderr 摘要抛 MediaEngineError。
+
+    stdout/stderr 重定向到临时文件而不是管道：长视频输出量大，避免整段驻留内存；
+    同时规避 Windows 受限环境下命名管道不可用的问题。返回契约不变。
+    """
+    import tempfile
+
+    with (
+        tempfile.TemporaryFile(mode="w+b") as stdout_buf,
+        tempfile.TemporaryFile(mode="w+b") as stderr_buf,
+    ):
+        try:
+            process = await asyncio.create_subprocess_exec(
+                *command,
+                stdout=stdout_buf,
+                stderr=stderr_buf,
+            )
+            await process.communicate()
+        except (OSError, ValueError) as exc:
+            raise MediaEngineError(f"ffmpeg 启动失败: {exc}") from exc
+
+        stdout_buf.seek(0)
+        stderr_buf.seek(0)
+        stdout = stdout_buf.read()
+        stderr = stderr_buf.read()
 
     if process.returncode != 0:
         detail = stderr.decode("utf-8", errors="replace").strip()[-800:]
