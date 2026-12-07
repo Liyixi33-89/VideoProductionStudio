@@ -51,6 +51,11 @@ export function SettingsPage() {
     fallbackProtocolIds: '',
   });
 
+  // 决策 #37：前端直填 Key（worker Fernet 加密落库）
+  const [directProtocolId, setDirectProtocolId] = useState('');
+  const [directKey, setDirectKey] = useState('');
+  const [directModel, setDirectModel] = useState('');
+
   const refresh = useCallback(async () => {
     try {
       const [providerRes, protocolRes] = await Promise.all([
@@ -90,6 +95,24 @@ export function SettingsPage() {
     if (!creds) return;
     await creds.remove(name);
     setSavedRefs(await creds.list());
+  }
+
+  async function handleSaveDirectKey() {
+    if (!directProtocolId.trim() || !directKey.trim()) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await api.saveApiKey(directProtocolId.trim(), directKey, directModel.trim());
+      setDirectKey(''); // 明文只存在提交瞬间
+      setNotice(
+        `已加密保存 ${directProtocolId.trim()} 的 Key${result.persistent ? '' : '（未设 WORKER_MASTER_KEY，仅本机可解密）'}`
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
   }
 
   const rolePresets = presets.filter((p) => p.roles.includes(role));
@@ -285,6 +308,38 @@ export function SettingsPage() {
               Web / 开发模式没有本机凭证库：请在<strong>启动 worker 的终端</strong>里先设置环境变量，再启动 worker；设置页只填引用名 <code className="rounded bg-muted px-1">env:LLM_API_KEY</code>。
             </p>
           )}
+
+          {/* 决策 #37：直填 Key（worker Fernet 加密落库，重启后仍可用） */}
+          <div className="border-t pt-3">
+            <p className="mb-2 text-sm font-medium">直接填写 API Key（加密落库，重启不丢）</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <Input
+                value={directProtocolId}
+                onChange={(e) => setDirectProtocolId(e.target.value)}
+                placeholder="协议 ID（如 anthropic-compatible）"
+                className="w-56"
+              />
+              <Input
+                type="password"
+                value={directKey}
+                onChange={(e) => setDirectKey(e.target.value)}
+                placeholder="API Key（粘贴一次，不回显）"
+                className="w-64"
+              />
+              <Input
+                value={directModel}
+                onChange={(e) => setDirectModel(e.target.value)}
+                placeholder="模型（可选）"
+                className="w-40"
+              />
+              <Button onClick={() => void handleSaveDirectKey()} disabled={busy || !directProtocolId.trim() || !directKey.trim()}>
+                加密保存
+              </Button>
+            </div>
+            <p className="mt-2 text-xs text-muted-foreground">
+              明文只经 worker 加密后落库，绝不明文存储、不回显。未设 <code className="rounded bg-muted px-1">WORKER_MASTER_KEY</code> 时密文仅本机可解密。
+            </p>
+          </div>
         </CardContent>
       </Card>
 

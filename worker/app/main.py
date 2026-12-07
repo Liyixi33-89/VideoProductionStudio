@@ -95,6 +95,17 @@ from .modules.quality.service import check_quality
 from .contracts.quality import QualityCheckInput
 from .modules.cache.service import compute_cache_key, invalidate_cache, lookup_cache, put_cache
 from .modules.moderation.service import moderate_text
+from .modules.config.service import (
+    delete_custom_protocol,
+    load_custom_protocols,
+    load_provider_selections,
+    save_custom_protocol,
+    save_provider_selection,
+)
+from .modules.credential.service import (
+    resolve_plaintext_key,
+    save_plaintext_credential,
+)
 from .modules.adaptation.service import (
     AdaptationError,
     adapt_panel,
@@ -146,6 +157,27 @@ async def lifespan(app: FastAPI):
     settings: Settings = app.state.settings
     init_engine(settings)
     await init_schema()
+
+    # 决策 #36/#37：启动时从 DB 恢复 provider 选择、自定义协议与加密 Key
+    try:
+        for sel in await load_provider_selections():
+            get_resolver().restore_selection(
+                sel["role"],
+                sel["providerId"],
+                sel["model"],
+                sel["baseUrl"],
+                sel["apiKeyRef"],
+            )
+        for proto in await load_custom_protocols():
+            from .contracts.protocols import ProtocolDescriptor
+            protocol_registry.register(ProtocolDescriptor(**proto))
+        from .modules.credential.service import load_all_plaintext_keys
+        db_keys = await load_all_plaintext_keys()
+        if db_keys:
+            get_resolver().preload_db_keys(db_keys)
+    except Exception as exc:  # noqa: BLE001 - 恢复失败不应阻断启动
+        print(f"[config] restore skipped: {exc}")
+
     yield
     await dispose_engine()
 
@@ -190,6 +222,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 model=selection.model,
                 base_url=selection.base_url,
                 api_key_ref=selection.api_key_ref,
+            )
+            # 决策 #36：持久化选择，重启恢复
+            await save_provider_selection(
+                selection.role,
+                selection.provider_id,
+                selection.model,
+                selection.base_url,
+                selection.api_key_ref,
             )
         except ProviderSelectionError as exc:
             return JSONResponse(status_code=400, content={"error": "INVALID_PROVIDER_SELECTION", "details": str(exc)})
@@ -846,6 +886,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def list_credentials_endpoint() -> dict[str, object]:
         return {"items": await list_credentials()}
 
+    @app.post("/credentials/key", status_code=201)
+    async def save_plaintext_key_endpoint(request: Request) -> Response:
+        """决策 #37：前端直填 Key，worker 加密落库（不回传明文/密文）。"""
+        try:
+            payload = await request.json()
+            view = await save_plaintext_credential(
+                payload.get("protocolId", ""),
+                payload.get("apiKey", ""),
+                payload.get("modelId", ""),
+            )
+        except CredentialError as exc:
+            return JSONResponse(status_code=400, content={"error": "INVALID_CREDENTIAL", "details": str(exc)})
+        return JSONResponse(status_code=201, content=view)
+
     @app.post("/protocols", status_code=201)
     async def register_protocol(request: Request) -> Response:
         try:
@@ -856,12 +910,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 content={"error": "INVALID_PROTOCOL", "details": str(exc)},
             )
         protocol_registry.register(payload)
+        # 决策 #36：持久化自定义协议
+        if payload.mode == "custom":
+            await save_custom_protocol(payload.model_dump(mode="json", by_alias=True))
         return JSONResponse(status_code=201, content=payload.model_dump(mode="json", by_alias=True))
 
     @app.delete("/protocols/{descriptor_id}", status_code=204)
     async def unregister_protocol(descriptor_id: str) -> Response:
         if not protocol_registry.unregister(descriptor_id):
             return JSONResponse(status_code=404, content={"error": "PROTOCOL_NOT_FOUND"})
+        await delete_custom_protocol(descriptor_id)
         return Response(status_code=204)
 
     @app.post("/protocols/{descriptor_id}/test-connection", status_code=200)

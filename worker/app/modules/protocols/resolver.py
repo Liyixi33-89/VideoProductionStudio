@@ -76,6 +76,7 @@ class ProviderResolver:
         self.settings = settings or load_settings()
         self._selections: dict[ProviderRole, _Selection] = {}
         self._cache: dict[tuple[object, ...], GenerationPort] = {}
+        self._db_keys: dict[str, str] = {}  # 决策 #37：provider_id → 解密后的明文 Key（仅内存）
 
     # ---------- 选择 ----------
 
@@ -116,6 +117,29 @@ class ProviderResolver:
     def clear_selection(self, role: ProviderRole) -> None:
         self._selections.pop(role, None)
         self._cache.clear()
+
+    def restore_selection(
+        self,
+        role: str,
+        provider_id: str,
+        model: str | None,
+        base_url: str | None,
+        api_key_ref: str | None,
+    ) -> None:
+        """启动恢复：把持久化的选择直接写入内存态（不做环境变量校验，密钥解析时再校验）。"""
+        r = ProviderRole(role)
+        self._selections[r] = _Selection(
+            provider_id=provider_id,
+            model=model or None,
+            base_url=base_url or None,
+            api_key_ref=api_key_ref or None,
+        )
+        self._cache.clear()
+
+    def preload_db_keys(self, keys: dict[str, str]) -> None:
+        """决策 #37：启动时把 DB 加密 Key 解密后的明文预加载进内存（仅进程内，绝不出站）。"""
+        self._db_keys.clear()
+        self._db_keys.update(keys)
 
     # ---------- 解析 ----------
 
@@ -181,6 +205,9 @@ class ProviderResolver:
                 api_key = os.getenv(env_name, "").strip()
                 if api_key:
                     break
+        # 决策 #37：环境变量都没有时，回退到 DB 加密 Key（由 lifespan 预加载进内存）
+        if not api_key:
+            api_key = self._db_keys.get(provider_id, "")
         if preset is None:
             raise ProviderSelectionError(f"unknown provider '{provider_id}'")
         return preset, model, base_url, api_key

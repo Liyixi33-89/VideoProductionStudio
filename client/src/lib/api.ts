@@ -338,6 +338,13 @@ export const api = {
       method: 'POST',
     }),
 
+  // 决策 #37：前端直填 Key，worker 加密落库（不回传明文/密文）
+  saveApiKey: (protocolId: string, apiKey: string, modelId: string) =>
+    request<{ hasEncryptedKey: boolean; persistent: boolean }>('/credentials/key', {
+      method: 'POST',
+      body: jsonBody({ protocolId, apiKey, modelId }),
+    }),
+
   // 最小真实请求验证当前 LLM 的 Key / 端点 / 模型；密钥不回显
   testLlm: () => request<LlmTestResult>('/llm/test', { method: 'POST' }),
 

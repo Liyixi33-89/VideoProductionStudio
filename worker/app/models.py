@@ -111,7 +111,8 @@ class UserCredential(Base):
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     protocol_id: Mapped[str] = mapped_column(String)
-    api_key_ref: Mapped[str] = mapped_column(String)  # 引用名或密文，不明文
+    api_key_ref: Mapped[str | None] = mapped_column(String, nullable=True)  # 环境变量引用名（env:XXX）
+    encrypted_key: Mapped[str | None] = mapped_column(String, nullable=True)  # Fernet 密文（前端直填）
     model_id: Mapped[str] = mapped_column(String)
     created_at: Mapped[str] = mapped_column(String)
 
@@ -400,6 +401,23 @@ class Prop(Base):
     reference_image_url: Mapped[str | None] = mapped_column(String, nullable=True)
     tags: Mapped[list] = mapped_column(JSON, default=list)
     created_at: Mapped[str] = mapped_column(String)
+
+
+class ProviderSelection(Base):
+    """决策 #36：provider 选择持久化（重启后恢复）。"""
+
+    __tablename__ = "provider_selections"
+    __table_args__ = (
+        UniqueConstraint("role", name="uq_provider_selection_role"),
+    )
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    role: Mapped[str] = mapped_column(String)  # llm | image | video
+    provider_id: Mapped[str] = mapped_column(String)
+    model: Mapped[str | None] = mapped_column(String, nullable=True)
+    base_url: Mapped[str | None] = mapped_column(String, nullable=True)
+    api_key_ref: Mapped[str | None] = mapped_column(String, nullable=True)
+    updated_at: Mapped[str] = mapped_column(String)
 
 
 class GenerationCache(Base):

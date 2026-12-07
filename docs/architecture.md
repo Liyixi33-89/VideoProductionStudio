@@ -294,8 +294,8 @@ StoryBible (vN)  ──注入──>  KeyframeSpec (每镜)  ──锚定──>
 | `WorkflowRun` | `id, projectId, kind(drama\|manga), specVersionId, status, currentStage, checkpointRef` | 一次产线运行，绑定不可变规格快照 |
 | `WorkflowEvent` | `id, runId, type, payload, idempotencyKey, createdAt` | append-only 事件 |
 | `CostLedger` | `id, runId, projectId, shotId?, kind, estimated, actual, currency, createdAt` | 消耗账本（非计费） |
-| `ModelProtocol` | `id, name, mode(builtin\|custom), baseUrl, authScheme, requestMapping, responseMapping, capabilities, pricing, fallbackProtocolIds[]` | 协议预设或用户自定义；`fallbackProtocolIds` 为故障转移备用链 |
-| `UserCredential` | `id, protocolId, apiKeyRef, modelId, createdAt` | 用户自带 Key 的引用（加密存储，不明文落库） |
+| `ModelProtocol` | `id, name, mode(builtin\|custom), baseUrl, authScheme, requestMapping, responseMapping, capabilities, pricing, fallbackProtocolIds[]` | 协议预设或用户自定义；`fallbackProtocolIds` 为故障转移备用链；**注册/选择持久化落库，worker 启动时恢复**（决策 #36） |
+| `UserCredential` | `id, protocolId, apiKeyRef, encryptedKey?, modelId, createdAt` | 用户自带 Key：`apiKeyRef` 为环境变量引用名；`encryptedKey` 为前端直填后 Fernet 加密的密文（决策 #37）；两者至少其一 |
 | `CharacterLook` | `id, characterId, version, outfit, makeup, hairstyle, accessories[], episodeRange?, referenceImageUrl, supersededById` | 迭代一 FR-14 角色妆造：与身份特征分离的可变外观，换妆造不重建角色 |
 | `QualityReport` | `id, assetId, kind(image\|video\|long_image), score, issues[{category, location, severity, suggestion}], modelVersion?, createdAt` | 迭代一 FR-16 质量检测结果：规则 + AI 辅助，评分不替代人工验收 |
 | `GenerationCache` | `id, cacheKey(prompt+refImages+params+model 哈希), assetUrl, hitCount, expiresAt` | 迭代一 FR-20 生成缓存：命中不扣费，账本记 `cacheHit` |

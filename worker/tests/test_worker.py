@@ -2648,3 +2648,66 @@ def test_moderation_blocks_violation():
     result = moderate_text("包含暴力和血腥的内容")
     assert result.passed is False
     assert result.reason == "violence"
+
+
+# ---------- 决策 #36/#37：配置持久化 + Key 加密存储 ----------
+
+
+def test_crypto_encrypt_decrypt_roundtrip():
+    """Fernet 加密往返：明文 → 密文 → 明文一致；密文不含明文。"""
+    from app.crypto import decrypt_key, encrypt_key
+
+    plaintext = "sk-test-1234567890"
+    ciphertext = encrypt_key(plaintext)
+    assert plaintext not in ciphertext  # 密文不含明文
+    assert decrypt_key(ciphertext) == plaintext
+
+
+@pytest.mark.asyncio
+async def test_plaintext_credential_encrypt_and_resolve(tmp_path):
+    """决策 #37：前端直填 Key 加密落库，可解密，视图不含明文/密文。"""
+    from app.db import init_engine, init_schema, dispose_engine
+    from app.config import Settings
+    from app.modules.credential.service import (
+        load_all_plaintext_keys,
+        save_plaintext_credential,
+    )
+
+    settings = Settings(database_url=f"sqlite+aiosqlite:///{tmp_path / 'cred2.db'}")
+    init_engine(settings)
+    await init_schema()
+
+    view = await save_plaintext_credential("proto-x", "sk-secret-abc", "model-1")
+    assert view["hasEncryptedKey"] is True
+    assert "sk-secret-abc" not in str(view)  # 视图不含明文
+
+    keys = await load_all_plaintext_keys()
+    assert keys["proto-x"] == "sk-secret-abc"  # 可解密还原
+
+    await dispose_engine()
+
+
+@pytest.mark.asyncio
+async def test_provider_selection_persistence(tmp_path):
+    """决策 #36：provider 选择持久化，可读回。"""
+    from app.db import init_engine, init_schema, dispose_engine
+    from app.config import Settings
+    from app.modules.config.service import load_provider_selections, save_provider_selection
+
+    settings = Settings(database_url=f"sqlite+aiosqlite:///{tmp_path / 'sel.db'}")
+    init_engine(settings)
+    await init_schema()
+
+    await save_provider_selection("llm", "anthropic-compatible", "claude", "http://x", "env:LLM_API_KEY")
+    rows = await load_provider_selections()
+    assert len(rows) == 1
+    assert rows[0]["providerId"] == "anthropic-compatible"
+    assert rows[0]["model"] == "claude"
+
+    # 幂等覆盖
+    await save_provider_selection("llm", "openai-compatible", "gpt", "http://y", None)
+    rows = await load_provider_selections()
+    assert len(rows) == 1
+    assert rows[0]["providerId"] == "openai-compatible"
+
+    await dispose_engine()
