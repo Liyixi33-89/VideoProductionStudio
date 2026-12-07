@@ -30,6 +30,8 @@ class PropCreateRequest(StrictModel):
 
 class BatchActionRequest(StrictModel):
     action: str = Field(pattern="^(generate|export)$")
+    # FR-12.4：按集多比例输出规格（导出清单与产物约定）
+    aspect_ratio: str = Field(default="16:9", alias="aspectRatio", pattern="^(16:9|9:16)$")
 
 
 __all__ = [

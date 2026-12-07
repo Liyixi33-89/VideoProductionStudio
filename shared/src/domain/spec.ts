@@ -165,6 +165,8 @@ export const PropCreateRequestSchema = z.object({
 
 export const BatchActionRequestSchema = z.object({
   action: z.enum(['generate', 'export']),
+  // FR-12.4：按集多比例输出规格（与 Pydantic BatchActionRequest 对齐）
+  aspectRatio: z.enum(['16:9', '9:16']).default('16:9'),
 });
 
 export type Series = z.infer<typeof SeriesSchema>;

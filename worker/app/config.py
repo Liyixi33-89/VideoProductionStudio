@@ -43,6 +43,7 @@ class Settings:
     media_output_dir: str = "./data/media"
     media_allow_mock_fallback: bool = False
     render_output_dir: str = "./data/renders"  # 真实排版渲染输出目录
+    export_output_dir: str = "./data/exports"  # M6 批量导出产物落盘根目录
 
 
 def _first_env(*names: str, default: str = "") -> str:
@@ -89,4 +90,5 @@ def load_settings() -> Settings:
             "WORKER_ALLOW_MOCK_FALLBACK", "false"
         ).strip().lower() in {"1", "true", "yes", "on"},
         render_output_dir=os.getenv("WORKER_RENDER_OUTPUT_DIR", "./data/renders"),
+        export_output_dir=os.getenv("WORKER_EXPORT_OUTPUT_DIR", "./data/exports"),
     )
