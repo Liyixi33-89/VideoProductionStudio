@@ -296,6 +296,12 @@ StoryBible (vN)  ──注入──>  KeyframeSpec (每镜)  ──锚定──>
 | `CostLedger` | `id, runId, projectId, shotId?, kind, estimated, actual, currency, createdAt` | 消耗账本（非计费） |
 | `ModelProtocol` | `id, name, mode(builtin\|custom), baseUrl, authScheme, requestMapping, responseMapping, capabilities, pricing, fallbackProtocolIds[]` | 协议预设或用户自定义；`fallbackProtocolIds` 为故障转移备用链 |
 | `UserCredential` | `id, protocolId, apiKeyRef, modelId, createdAt` | 用户自带 Key 的引用（加密存储，不明文落库） |
+| `CharacterLook` | `id, characterId, version, outfit, makeup, hairstyle, accessories[], episodeRange?, referenceImageUrl, supersededById` | 迭代一 FR-14 角色妆造：与身份特征分离的可变外观，换妆造不重建角色 |
+| `QualityReport` | `id, assetId, kind(image\|video\|long_image), score, issues[{category, location, severity, suggestion}], modelVersion?, createdAt` | 迭代一 FR-16 质量检测结果：规则 + AI 辅助，评分不替代人工验收 |
+| `GenerationCache` | `id, cacheKey(prompt+refImages+params+model 哈希), assetUrl, hitCount, expiresAt` | 迭代一 FR-20 生成缓存：命中不扣费，账本记 `cacheHit` |
+| `CharacterConsistencyCheck` | `id, seriesId, characterId, checkedAssetIds[], similarity, driftPositions[], threshold, createdAt` | 迭代一 FR-17 跨画格/镜头一致性检测结果 |
+
+> 迭代一新增实体（`CharacterLook / QualityReport / GenerationCache / CharacterConsistencyCheck`）与 PRD FR-14/16/17/20 对应，随里程碑 I1~I4 落库；任务状态机（FR-21）扩展 `GenerationJob.status` 枚举（`Queued` / `Retrying`），内容安全（FR-22）与分段导出（FR-18）复用既有 `RenderJob` / `GenerationJob` 扩展字段。契约以 Pydantic + Zod 双端冻结为唯一真源。
 
 > **实现状态**：M0 已在 Python `models.py` 落库的表为 `VideoProject / WorkflowRun / WorkflowEvent / CostLedger / ModelProtocol / UserCredential / SpecVersion / Keyframe / VideoClip / MangaPage / MangaPanel / GenerationJob / Series / Episode / Prop`。`KeyframeApproval` 与 `RenderJob` 为设计实体，随 M2/M4 落库；`StoryBible / ShotList / Shot / PanelScript` 作为 `SpecVersion` 内的 JSON 快照承载（非独立表）。`Series / Episode / Prop` 已落库，系列化生产能力（`prd.md` FR-12）随 M6 实现。**规格 JSON 快照在落库前经 `modules/spec/service.py` 的 Pydantic 契约强校验**（`validate_story_bible` / `validate_shot_list` / `validate_panel_script`），`Shot` 的结构化字段不再退化为自由态。**恢复语义已落地**（`modules/workflow/`）：失败事件进入 `WAITING_RECOVERY` 并把当前阶段存入 `checkpoint_ref`；该状态下普通事件被闸门拒绝，仅 `resume_run` 显式恢复可清除并回到 checkpoint 阶段。**FR-12.5 相关表** `CharacterAsset / AdaptationPlan / DialogueTranslation` 与真实 provider 作业映射 `ProviderJob` 均已落库。
 
@@ -701,9 +707,75 @@ VideoProductionStudio/
 
 ---
 
-## 11. 相关文档
+## 11. 迭代一契约设计（FR-14~22）
 
-- `prd.md`：本架构对应的产品需求文档。
+> 状态：规划草案（待契约冻结）。迭代一 PRD 见 `docs/迭代一/prd.md`，实施计划见 `docs/迭代一/implementation-plan.md`。本节只给契约与实体设计骨架，落地时先冻结契约再动实现（延续 M1「协议冻结」纪律）。
+
+### 11.1 妆造分离（FR-14）
+
+```
+Character（身份特征，固定）
+  identity_profile: { faceShape, features, eyeColor, skinTone, marks, voice }
+  └─ CharacterLook（可变妆造，多版本）
+       outfit / makeup / hairstyle / accessories[] / episodeRange? / referenceImageUrl
+```
+
+- 规则：`Character` 与 `CharacterLook` 分离；生成时「身份锚点 + 当前妆造」注入提示词与参考图，二者不可互相覆盖。
+- 实体：`CharacterLook`（版本化，换妆造标旧版 `supersededById`）。
+
+### 11.2 质量检测（FR-16）
+
+```
+QualityReport
+  kind: image | video | long_image
+  score: 0~1
+  issues: [{ category, location, severity(none|minor|major|critical), suggestion }]
+```
+
+- 图片维度：身份一致性/面部/手部/多余肢体/服装/配饰/模糊/乱码/背景/光影。
+- 视频维度：黑屏/变脸/动作/闪烁/音画同步/镜头缺失/时长。
+- 长图维度：画格顺序/跨格漂移/对白溢出/气泡遮挡/间距/空白/乱码/清晰度。
+- 评分不替代人工验收（决策 #34）。
+
+### 11.3 一致性检测（FR-17）
+
+```
+CharacterConsistencyCheck
+  characterId, checkedAssetIds[], similarity, driftPositions[], threshold
+```
+
+- 只读，不改写不可变快照与已批准产物。
+
+### 11.4 长图分段导出（FR-18）
+
+- 复用 `RenderJob`，扩展 `segmentSpec`（分段/分页/切片边界）；切片不得切断气泡或画格。
+
+### 11.5 生成缓存（FR-20）
+
+```
+GenerationCache
+  cacheKey = hash(prompt + refImages + params + model)
+  assetUrl, hitCount, expiresAt
+```
+
+- 命中返回既有产物，`CostLedger` 记 `cacheHit`；资产版本更新时关联缓存失效。
+
+### 11.6 任务状态机补全（FR-21）
+
+- `GenerationJob.status` 枚举扩展：`Pending | Queued | Running | Retrying | Success | Failed | Cancelled`。
+- 失败处理：超时重试、限流进 `Queued`、参数错误提示、部分成功保留不重复扣费。
+
+### 11.7 内容安全（FR-22）
+
+- 上传检查 + 生成审核 + 违规拦截 + 来源记录 + 举报。契约：`ModerationResult { passed, reason, source }`。
+
+---
+
+## 12. 相关文档
+
+- `prd.md`：本架构对应的产品需求文档（P0 基线）。
+- `迭代一/prd.md`：迭代一增量需求（FR-14~22）。
+- `迭代一/implementation-plan.md`：迭代一实施计划。
 - `tech-stack.md`：前后端技术栈与 Windows 桌面 exe 交付方案（含双模存储修正）。
 - `research/generation-technical-notes.md`：生成链路技术调研（剧本、人物、场景、视频、音频）。
-- `static-manga-gap.md`：静态连贯动漫能力的**实现状态核对**——记录文档承诺与代码实现的差距（含角色锚点注入、画风前缀接入、景别/气泡类型契约三处待修漂移）。
+- `static-manga-gap.md`：静态连贯动漫能力的**实现状态核对**——记录文档承诺与代码实现的差距。
