@@ -102,6 +102,15 @@ pnpm test:worker     # 仅 Python worker 测试
 - 图片合成视频不需要视频模型：`POST /production/plan` 对 `slideshow` 返回 `requiresVideoModel=false`；`POST /media/slideshow` 真实执行 FFmpeg 产出 MP4。
 - `POST /media/stitch` 仅做图片拼接长图，不调用任何 AI API。
 
+### read_image / generate_image：让 hy4-flash 看图与生图（OpenAI tool_calls）
+
+- hy4-flash 端点 `http://tokenmanns.woa.com/api` 只有 `/chat/completions`（实测 `/images/generations` 返回 404），所以"看图/生图"由两个内置工具完成，模型在 `tool_calls` 里调用，worker 执行后把图片以 `image_url` data URL 回灌：
+  - `read_image`：读取本地已有图片（路径必须在允许目录内）。
+  - `generate_image`：按 prompt 调 `hy-image-v3.0` 在 `https://tokenhub.tencentmaas.com/v1/images/generations` 生成新图片，落到媒体目录后回灌。默认复用 `LLM_API_KEY`（与 hy4-flash 同密钥），可用 `IMAGE_API_KEY` / `IMAGE_BASE_URL` / `IMAGE_MODEL` 覆盖。
+- 启用：`POST /projects/{projectId}/generate-spec` 带 `{"kind":"drama","idea":"...","imagePaths":["./data/media/ref.png"],"enableImageGeneration":true}`。`imagePaths` 注册 `read_image`，`enableImageGeneration` 注册 `generate_image`；仅 `api_kind=openai`（hy4-flash）生效，其它 provider 行为不变，两个参数都不传时完全走原流程。
+- 解读/生图约束（注入 system）：`read_image` 要求按**角色外观、场景环境、构图与镜头、氛围与画风**四维解读，并落到 `character.appearance` / `location.description` / `shot.visualPrompt` 等既有契约字段，不新增字段；`generate_image` 要求 prompt 包含主体动作、画风（与 `storyBible.style` 一致）、构图景别、光线色调，且不与已确认的角色/场景设定冲突。
+- 安全边界：`read_image` 只读媒体/渲染/导出三个产物目录内的图片，可用 `WORKER_READ_IMAGE_ALLOWED_DIRS`（分号/逗号分隔）追加；拒绝目录穿越、符号链接逃逸、非图片后缀和超过 8 MiB 的文件；大图自动缩放到长边 1536 px。`generate_image` 校验 prompt（≤1000 字符）与尺寸白名单，不落明文密钥到日志。工具异常以 `{"error": ...}` 回灌给模型自行纠正，最多 4 轮，防止死循环。
+
 ### 真实 API Key 的最安全接入方式
 
 原则：**明文只进进程环境变量，不进仓库/数据库/网关/事件/日志；配置层只持有 `env:XXX` 引用。**

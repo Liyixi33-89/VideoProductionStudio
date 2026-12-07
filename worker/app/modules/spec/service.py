@@ -26,6 +26,9 @@ from ...validators import (
     validate_draft_coherence,
 )
 from ..series.service import anchors_for_series
+from ..tools.base import LLMTool
+from ..tools.generate_image import GenerateImageError, GenerateImageTool
+from ..tools.read_image import ReadImageTool
 from .llm import LLMConfig, LLMOutputError, chat_json, chat_structured
 
 
@@ -288,6 +291,24 @@ SYSTEM_PROMPT = (
 )
 
 
+# 工具使用约束：注入 system，让模型知道"读完图要做什么"、"生图 prompt 怎么写"。
+# 不新增契约字段，观察结果必须落到既有字段上。
+_READ_IMAGE_INTERPRETATION_HINT = (
+    "\n读取图片后，必须按以下维度解读，并把结论落实到草稿对应字段（不要只在工具结果里描述）：\n"
+    "1) 角色外观：发型发色、五官与年龄感、服装款式与配色、标志性配饰；\n"
+    "2) 场景环境：地点类型、时间（昼夜/季节）、光线方向与色调；\n"
+    "3) 构图与镜头：景别、视角/机位、主体位置与画面留白；\n"
+    "4) 氛围与画风：艺术风格、情绪基调、线条与质感。\n"
+    "把观察写进 character.appearance / character.costume / location.description / "
+    "shot.visualPrompt 或 panel.visualPrompt 等既有字段，不要新增契约外字段。\n"
+)
+
+_GENERATE_IMAGE_PROMPT_HINT = (
+    "\n调用 generate_image 时，prompt 至少包含：主体与动作、画风（与 storyBible.style 一致）、"
+    "构图与景别、光线色调；不得与已确认的角色外观/场景设定冲突。\n"
+)
+
+
 # 产线 → 草稿 response_model（Instructor 约束生成）
 _DRAFT_MODELS = {"drama": DramaDraft, "manga": MangaDraft}
 
@@ -297,6 +318,8 @@ async def generate_spec_draft(
     kind: str,
     idea: str,
     history: list[dict] | None = None,
+    image_paths: list[str] | None = None,
+    enable_image_generation: bool = False,
 ) -> dict:
     """调用 LLM 生成结构化草稿（Instructor 约束 + 契约校验）。
 
@@ -308,9 +331,51 @@ async def generate_spec_draft(
        并内置 schema 校验 + 重试，从源头减少字段/枚举偏差；
     2. chat_structured 内部任何失败回退到 json5 容错通道；
     3. 本函数再对结果做草稿契约校验，确保 storyBible/分镜结构齐全。
+
+    image_paths（可选）：需要 LLM 参考的本地图片。仅 openai 兼容 provider
+    （hy4-flash）会启用 read_image 工具，模型可按需读取图片；其它 provider
+    把路径写进提示词仅供参考。不传则行为完全不变。
+
+    enable_image_generation（可选）：仅 openai 兼容 provider 生效，额外注册
+    generate_image 工具，让模型按 prompt 调 hy4-image 生图（复用 LLM Key）。
     """
     if kind not in _DRAFT_MODELS:
         raise SpecValidationError(f"unknown kind '{kind}'")
+
+    tools: list[LLMTool] = []
+    image_hint = ""
+    if config.api_kind == "openai" and (image_paths or enable_image_generation):
+        reader = ReadImageTool.from_settings()
+        tools.append(reader)
+        if image_paths:
+            candidates = [p for p in image_paths if isinstance(p, str) and p.strip()]
+            usable = [p for p in candidates if reader.is_allowed(p)]
+            image_hint = (
+                "\n你可以调用 read_image 工具读取以下本地图片用于视觉理解（按需调用，不必全部读取）：\n"
+                + "\n".join(f"- {p}" for p in usable)
+                + "\n"
+                if usable
+                else "\n（本次没有可读取的本地图片，请勿调用 read_image。）\n"
+            )
+            if usable:
+                image_hint += _READ_IMAGE_INTERPRETATION_HINT
+        if enable_image_generation:
+            try:
+                tools.append(GenerateImageTool.from_settings())
+                image_hint += (
+                    "\n你可以调用 generate_image 工具，按画面描述生成新图片并查看结果。"
+                    "仅在确实需要产出新画面时调用；读取已有图片请用 read_image。\n"
+                )
+                image_hint += _GENERATE_IMAGE_PROMPT_HINT
+            except GenerateImageError as exc:
+                image_hint += f"\n（generate_image 不可用：{exc}）\n"
+    elif image_paths:
+        candidates = [p for p in image_paths if isinstance(p, str) and p.strip()]
+        image_hint = (
+            "\n以下图片路径仅供参考，当前 provider 不支持读取/生成图片：\n"
+            + "\n".join(f"- {p}" for p in candidates)
+            + "\n"
+        )
 
     user_prompt = _build_spec_prompt(kind, idea, history or [])
     model = _DRAFT_MODELS[kind]
@@ -318,7 +383,7 @@ async def generate_spec_draft(
     raw: dict | None = None
     last_err: LLMOutputError | None = None
     for attempt in range(2):
-        system = SYSTEM_PROMPT
+        system = SYSTEM_PROMPT + image_hint
         if attempt == 1:
             # 二次尝试：显式要求精简、完整，降低截断概率
             system += (
@@ -327,7 +392,11 @@ async def generate_spec_draft(
                 "每个字段值尽量简短；3) 确保 JSON 完整闭合，不中途截断。"
             )
         try:
-            raw = await chat_structured(config, system, user_prompt, model)
+            # 只在启用工具时传 tools，保持既有 monkeypatch/调用签名兼容
+            if not tools:
+                raw = await chat_structured(config, system, user_prompt, model)
+            else:
+                raw = await chat_structured(config, system, user_prompt, model, tools=tools)
             break
         except LLMOutputError as exc:
             last_err = exc

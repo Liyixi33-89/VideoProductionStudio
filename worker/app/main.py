@@ -8,7 +8,8 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from sqlalchemy.exc import IntegrityError
 
 from .config import Settings, load_settings
 from .contracts.protocols import (
@@ -191,6 +192,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/health")
     async def health() -> dict[str, object]:
         return {"ok": True, "service": "vps-worker"}
+
+    @app.get("/assets/{name}")
+    async def get_asset(name: str) -> Response:
+        """把 worker 本地生成的图片以 HTTP 提供给前端（浏览器无法加载 file://）。"""
+        from pathlib import Path
+
+        if "/" in name or "\\" in name or ".." in name:
+            return JSONResponse(status_code=400, content={"error": "INVALID_ASSET_NAME"})
+        for directory in (settings.media_output_dir, settings.render_output_dir, settings.export_output_dir):
+            path = Path(directory) / name
+            if path.is_file():
+                return FileResponse(path)
+        return JSONResponse(status_code=404, content={"error": "ASSET_NOT_FOUND"})
 
     @app.get("/protocols")
     async def list_protocols() -> dict[str, object]:
@@ -477,7 +491,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 api_kind=llm_config["api_kind"],
             )
 
-            draft = await generate_spec_draft(config, kind, idea, history)
+            image_paths = payload.get("imagePaths")
+            if image_paths is not None and not isinstance(image_paths, list):
+                return JSONResponse(
+                    status_code=400,
+                    content={"error": "INVALID_IMAGE_PATHS", "details": "imagePaths 必须是字符串数组"},
+                )
+            enable_image_generation = payload.get("enableImageGeneration", False)
+            if not isinstance(enable_image_generation, bool):
+                return JSONResponse(
+                    status_code=400,
+                    content={
+                        "error": "INVALID_IMAGE_GENERATION_FLAG",
+                        "details": "enableImageGeneration 必须是布尔值",
+                    },
+                )
+            draft = await generate_spec_draft(
+                config,
+                kind,
+                idea,
+                history,
+                image_paths=image_paths,
+                enable_image_generation=enable_image_generation,
+            )
         except SpecValidationError as exc:
             return JSONResponse(status_code=422, content={"error": "INVALID_DRAFT", "details": str(exc)})
         except LLMOutputError as exc:
@@ -641,6 +677,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             views = await generate_panels(spec_id, protocol_id=payload.get("protocolId"))
         except MangaError as exc:
             return JSONResponse(status_code=409, content={"error": "MANGA_ERROR", "details": str(exc)})
+        except IntegrityError:
+            # 并发重复提交时兜底：固定 id 的唯一键冲突不应变成 500
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "error": "PANELS_ALREADY_GENERATED",
+                    "details": "画格已生成，请勿重复提交；如需重绘请逐格操作",
+                },
+            )
         return JSONResponse(status_code=201, content={"items": views})
 
     @app.post("/panels/{panel_id}/approve", status_code=200)

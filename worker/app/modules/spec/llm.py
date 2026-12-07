@@ -17,6 +17,8 @@ from typing import Any
 import httpx
 
 from ..protocols.http_adapter import _extract
+from ..tools.base import LLMTool
+from ..tools.read_image import ReadImageTool
 
 
 class LLMError(RuntimeError):
@@ -240,6 +242,105 @@ def _extract_json_any(text: str) -> dict:
     return _extract_json(text)
 
 
+async def chat_json_with_tools(
+    config: LLMConfig,
+    system: str,
+    user: str,
+    tools: LLMTool | list[LLMTool],
+    max_tokens: int = 8192,
+    max_rounds: int = 4,
+    timeout: float = 120.0,
+) -> dict:
+    """OpenAI 兼容 chat/completions + tool_calls 循环（可调度多个内置工具）。
+
+    流程：带上 tools 声明发请求 → 模型返回 tool_calls → worker 按工具名调度执行，
+    把图片/文本以 tool message 回灌 → 下一轮请求 → 直到模型输出 JSON。
+
+    - 仅支持 api_kind=openai（hy4-flash 的 supportsToolCall=true）；其它协议抛 LLMError。
+    - 每轮工具的异常以 {"error": ...} 回灌给模型，让它自行纠正参数，而不是直接中断。
+    - max_rounds 防止模型反复调用工具造成死循环。
+    - 输出仍走既有的 json5 容错解析，失败语义与 chat_json 一致。
+    """
+    if config.api_kind != "openai":
+        raise LLMError("内置工具仅支持 openai 兼容 provider")
+
+    tool_list = list(tools) if isinstance(tools, (list, tuple)) else [tools]
+    if not tool_list:
+        raise LLMError("未提供任何内置工具")
+    by_name = {tool.name: tool for tool in tool_list}
+    specs = [tool.build_spec() for tool in tool_list]
+
+    url, headers, _body, text_path = _build_request(config, system, user, max_tokens)
+    messages: list[dict[str, object]] = [
+        {"role": "system", "content": system},
+        {"role": "user", "content": user},
+    ]
+
+    for _round in range(max_rounds):
+        body: dict[str, object] = {
+            "model": config.model,
+            "max_tokens": max_tokens,
+            "messages": messages,
+            "tools": specs,
+            "tool_choice": "auto",
+        }
+        try:
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                resp = await client.post(url, headers=headers, json=body)
+        except httpx.HTTPError as exc:
+            raise LLMError(f"LLM 请求失败: {exc}") from exc
+        if resp.status_code >= 400:
+            raise LLMError(f"LLM 返回 {resp.status_code}: {resp.text[:200]}")
+        try:
+            data = resp.json()
+        except ValueError as exc:
+            raise LLMOutputError("LLM 响应不是 JSON") from exc
+
+        message = _extract(data, "choices[0].message")
+        if not isinstance(message, dict):
+            raise LLMOutputError("LLM 响应无 message 内容块")
+        tool_calls = message.get("tool_calls") or []
+        if not isinstance(tool_calls, list) or not tool_calls:
+            text = _extract_llm_text(data, config.api_kind, text_path)
+            if not text:
+                raise LLMOutputError("LLM 响应无 text 内容块")
+            return _extract_json_any(text)
+
+        # 必须先回显 assistant 的 tool_calls，再逐条附上 tool 结果（OpenAI 协议要求）
+        messages.append(
+            {
+                "role": "assistant",
+                "content": message.get("content") or "",
+                "tool_calls": tool_calls,
+            }
+        )
+        for call in tool_calls:
+            if not isinstance(call, dict):
+                continue
+            call_id = str(call.get("id") or "")
+            function = call.get("function") or {}
+            name = function.get("name")
+            selected = by_name.get(name)
+            if selected is None:
+                content: object = {"error": f"未知工具: {name}"}
+            else:
+                try:
+                    arguments = function.get("arguments") or "{}"
+                    args = json.loads(arguments) if isinstance(arguments, str) else arguments
+                    content = await selected.run(args if isinstance(args, dict) else {})
+                except ValueError as exc:
+                    content = {"error": str(exc)}
+            messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": call_id,
+                    "content": content,
+                }
+            )
+
+    raise LLMError(f"工具调用超过 {max_rounds} 轮仍未返回 JSON")
+
+
 async def chat_structured(
     config: LLMConfig,
     system: str,
@@ -247,6 +348,9 @@ async def chat_structured(
     response_model: type,
     max_tokens: int = 8192,
     max_retries: int = 2,
+    tool: ReadImageTool | None = None,
+    max_rounds: int = 4,
+    tools: list[LLMTool] | None = None,
 ) -> dict:
     """结构化输出通道（Instructor）：用 Pydantic schema 约束生成并在校验失败时自动重试。
 
@@ -254,6 +358,8 @@ async def chat_structured(
     - 走原生 HTTP（_build_request），保持多 provider 适配不变，不引入 openai SDK 的
       端点假设；Instructor 仅用其 schema 渲染 + 校验重试能力。
     - Instructor 不可用/调用失败时回退到 chat_json（json5 兜底），保证可用性。
+    - 传入 tool / tools（read_image、generate_image）时改走 chat_json_with_tools 的
+      tool_calls 循环，schema 仍注入 system 提示词；这条路径仅支持 openai 兼容 provider。
     - 返回 dict（camelCase wire 格式），交由上层 validators 注入元数据 + 契约校验。
 
     失败语义与 chat_json 一致：LLMError / LLMOutputError。
@@ -264,6 +370,12 @@ async def chat_structured(
         + "\n\n必须严格输出一个满足以下 JSON Schema 的 JSON 对象（只输出 JSON，不要代码块或解释）：\n"
         + schema_json
     )
+
+    active_tools = list(tools or []) + ([tool] if tool is not None else [])
+    if active_tools:
+        return await chat_json_with_tools(
+            config, augmented_system, user, active_tools, max_tokens=max_tokens, max_rounds=max_rounds
+        )
 
     try:
         from instructor import from_openai
