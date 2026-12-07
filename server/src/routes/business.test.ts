@@ -151,12 +151,33 @@ test('产线/审批/运行/动漫/适配/渲染等路由均已注册', async () 
     ['POST', '/runs/r1/resume'],
     ['POST', '/render/layout'],
     ['GET', '/styles'],
+    ['GET', '/series/s1/consistency'],
   ];
   for (const [method, url] of routes) {
     const res = await app.inject({ method: method as 'GET' | 'POST' | 'PUT', url });
     assert.notEqual(res.statusCode, 404, `${method} ${url} should be registered`);
     assert.equal(calls.at(-1)?.url, `http://worker.test:4101${url}`);
   }
+});
+
+test('M6 批量导出路由：aspectRatio 先过 Zod 契约门再转发', async () => {
+  const ok = await app.inject({
+    method: 'POST',
+    url: '/series/s1/batch',
+    payload: { action: 'export', aspectRatio: '9:16' },
+  });
+  assert.equal(ok.statusCode, 200);
+  assert.equal(calls[0]?.url, 'http://worker.test:4101/series/s1/batch');
+  assert.equal(JSON.parse(String(calls[0]?.init?.body)).aspectRatio, '9:16');
+
+  const before = calls.length;
+  const bad = await app.inject({
+    method: 'POST',
+    url: '/series/s1/batch',
+    payload: { action: 'export', aspectRatio: '4:3' },
+  });
+  assert.equal(bad.statusCode, 400);
+  assert.equal(calls.length, before);
 });
 
 test('worker 不可达时返回 502 WORKER_UNAVAILABLE', async () => {

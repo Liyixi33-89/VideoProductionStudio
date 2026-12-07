@@ -172,6 +172,41 @@ export interface ReuseContext {
   props: PropView[];
 }
 
+export interface ConsistencyCheck {
+  code: string;
+  passed: boolean;
+  severity: 'error' | 'warning';
+  message: string;
+  episodes: number[];
+  [key: string]: unknown;
+}
+
+export interface SeriesConsistency {
+  seriesId: string;
+  style: string;
+  consistent: boolean;
+  verified: boolean;
+  checkedEpisodes: number[];
+  unverifiedEpisodes: number[];
+  episodes: Array<Record<string, unknown>>;
+  checks: ConsistencyCheck[];
+  issues: ConsistencyCheck[];
+  warnings: ConsistencyCheck[];
+  checkedAt: string;
+}
+
+export interface ExportedArtifact {
+  renderJobId: string;
+  kind: string;
+  status: string;
+  outputUrl: string | null;
+  exportStatus: 'exported' | 'skipped' | 'failed';
+  reason?: string;
+  path?: string;
+  relativePath?: string;
+  sizeBytes?: number;
+}
+
 export interface BatchResult extends EpisodeView {
   action?: string;
   reason?: string;
@@ -179,6 +214,9 @@ export interface BatchResult extends EpisodeView {
   specId?: string | null;
   runStatus?: string | null;
   outputs?: Array<{ renderJobId: string; kind: string; status: string; outputUrl: string | null }>;
+  artifacts?: ExportedArtifact[];
+  exportedCount?: number;
+  exportPath?: string;
   totalCost?: number;
 }
 
@@ -381,9 +419,12 @@ export const api = {
   getReuseContext: (seriesId: string) =>
     request<ReuseContext>(`/series/${encodeURIComponent(seriesId)}/reuse-context`),
 
-  batchSeries: (seriesId: string, action: 'generate' | 'export') =>
+  getSeriesConsistency: (seriesId: string) =>
+    request<SeriesConsistency>(`/series/${encodeURIComponent(seriesId)}/consistency`),
+
+  batchSeries: (seriesId: string, action: 'generate' | 'export', aspectRatio: '16:9' | '9:16' = '16:9') =>
     request<{ items: BatchResult[] }>(`/series/${encodeURIComponent(seriesId)}/batch`, {
       method: 'POST',
-      body: jsonBody({ action }),
+      body: jsonBody({ action, aspectRatio }),
     }),
 };

@@ -80,6 +80,7 @@ export async function registerBusinessRoutes(
   app.post('/series/:id/episodes', createValidatedProxy(workerBaseUrl, EpisodeCreateRequestSchema));
   app.post('/series/:id/props', createValidatedProxy(workerBaseUrl, PropCreateRequestSchema));
   app.get('/series/:id/reuse-context', proxy);
+  app.get('/series/:id/consistency', proxy);
   app.post('/series/:id/batch', createValidatedProxy(workerBaseUrl, BatchActionRequestSchema));
 
   // ---------- 工作流运行 ----------

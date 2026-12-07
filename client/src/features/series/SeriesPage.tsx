@@ -4,6 +4,7 @@ import {
   api,
   type BatchResult,
   type ReuseContext,
+  type SeriesConsistency,
   type SeriesDetail,
   type SeriesView,
   type VisualStyleView,
@@ -12,7 +13,8 @@ import {
 /**
  * 系列化生产（M6 / FR-12）：
  *  - 系列持有统一画风与资产库；剧集独立分镜但共享角色/场景锚点。
- *  - 按集批量生成（只为已 APPROVED 规格建 run）与批量导出（聚合已有产物，不重新生成）。
+ *  - 按集批量生成（只为已 APPROVED 规格建 run）与批量导出（复制已有真实产物落盘，不重新生成）。
+ *  - 导出附带跨集一致性校验报告（画风/角色锚点/身份板复用）。
  */
 export function SeriesPage() {
   const [series, setSeries] = useState<SeriesView[]>([]);
@@ -20,6 +22,8 @@ export function SeriesPage() {
   const [selectedId, setSelectedId] = useState('');
   const [detail, setDetail] = useState<SeriesDetail | null>(null);
   const [reuse, setReuse] = useState<ReuseContext | null>(null);
+  const [consistency, setConsistency] = useState<SeriesConsistency | null>(null);
+  const [aspectRatio, setAspectRatio] = useState<'16:9' | '9:16'>('16:9');
   const [results, setResults] = useState<BatchResult[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -47,9 +51,14 @@ export function SeriesPage() {
 
   const refreshDetail = useCallback(async (id: string) => {
     try {
-      const [d, r] = await Promise.all([api.getSeries(id), api.getReuseContext(id)]);
+      const [d, r, c] = await Promise.all([
+        api.getSeries(id),
+        api.getReuseContext(id),
+        api.getSeriesConsistency(id),
+      ]);
       setDetail(d);
       setReuse(r);
+      setConsistency(c);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -136,7 +145,7 @@ export function SeriesPage() {
     setError(null);
     setResults(null);
     try {
-      const res = await api.batchSeries(selectedId, action);
+      const res = await api.batchSeries(selectedId, action, aspectRatio);
       setResults(res.items);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -222,6 +231,34 @@ export function SeriesPage() {
           </section>
 
           <section style={{ marginTop: 20 }}>
+            <h2>跨集一致性校验</h2>
+            {consistency ? (
+              <div style={{ background: '#f7f7f7', padding: 12, borderRadius: 4, fontSize: 13 }}>
+                <p>
+                  结果：<strong style={{ color: consistency.consistent ? '#070' : '#c00' }}>
+                    {consistency.consistent ? '一致' : '存在漂移'}
+                  </strong>
+                  {' · '}已校验 {consistency.checkedEpisodes.length} 集
+                  {consistency.verified ? '' : '（不足两集，跨集对比不充分）'}
+                </p>
+                {consistency.issues.map((issue) => (
+                  <p key={issue.code} style={{ color: '#c00' }}>
+                    [{issue.code}] {issue.message}
+                  </p>
+                ))}
+                {consistency.warnings.map((warning) => (
+                  <p key={warning.code} style={{ color: '#a60' }}>
+                    [提醒] {warning.message}
+                  </p>
+                ))}
+                {consistency.issues.length === 0 && consistency.warnings.length === 0 && (
+                  <p style={{ color: '#070' }}>画风、角色形象锚点与资产复用均未发现漂移。</p>
+                )}
+              </div>
+            ) : <p style={{ color: '#999' }}>加载失败</p>}
+          </section>
+
+          <section style={{ marginTop: 20 }}>
             <h2>资产库（{detail.props.length}）</h2>
             {detail.props.length === 0 ? (
               <p style={{ color: '#999' }}>暂无资产</p>
@@ -249,8 +286,15 @@ export function SeriesPage() {
 
           <section style={{ marginTop: 20, padding: 12, border: '1px solid #ddd', borderRadius: 4 }}>
             <h2>按集批量</h2>
+            <label>
+              输出比例：
+              <select value={aspectRatio} onChange={(e) => setAspectRatio(e.target.value as '16:9' | '9:16')}>
+                <option value="16:9">16:9 横屏</option>
+                <option value="9:16">9:16 竖屏</option>
+              </select>
+            </label>{' '}
             <button onClick={() => void handleBatch('generate')} disabled={busy}>批量生成（已批准规格）</button>{' '}
-            <button onClick={() => void handleBatch('export')} disabled={busy}>批量导出（已有产物）</button>
+            <button onClick={() => void handleBatch('export')} disabled={busy}>批量导出（真实产物落盘）</button>
             {results && (
               <ul style={{ fontSize: 13 }}>
                 {results.map((r) => (
@@ -258,8 +302,20 @@ export function SeriesPage() {
                     第 {r.index} 集 {r.title}：{r.action ?? r.status}
                     {r.runId && ` · run=${r.runId}`}
                     {r.reason && ` · ${r.reason}`}
-                    {r.outputs && ` · 产物 ${r.outputs.length} 个`}
+                    {r.artifacts
+                      ? ` · 落盘 ${r.exportedCount ?? 0}/${r.artifacts.length}`
+                      : r.outputs && ` · 产物 ${r.outputs.length} 个`}
                     {r.totalCost !== undefined && ` · 消耗 ${r.totalCost.toFixed(4)}`}
+                    {r.exportPath && (
+                      <div style={{ fontFamily: 'monospace', fontSize: 11, color: '#555' }}>
+                        {r.exportPath}
+                        {r.artifacts?.map((a) => (
+                          <div key={a.renderJobId}>
+                            {a.exportStatus === 'exported' ? a.relativePath : `${a.exportStatus}: ${a.reason}`}
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </li>
                 ))}
               </ul>
