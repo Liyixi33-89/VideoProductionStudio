@@ -124,6 +124,7 @@ from .modules.series.service import (
     get_series,
     list_series,
     reuse_context,
+    validate_series_consistency,
 )
 from .modules.media.service import (
     MediaEngineError,
@@ -762,6 +763,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except SeriesError as exc:
             return JSONResponse(status_code=404, content={"error": "SERIES_NOT_FOUND", "details": str(exc)})
 
+    @app.get("/series/{series_id}/consistency")
+    async def consistency_endpoint(series_id: str) -> Response:
+        try:
+            return JSONResponse(status_code=200, content=await validate_series_consistency(series_id))
+        except SeriesError as exc:
+            return JSONResponse(status_code=404, content={"error": "SERIES_NOT_FOUND", "details": str(exc)})
+
     @app.post("/series/{series_id}/batch", status_code=200)
     async def batch_endpoint(series_id: str, request: Request) -> Response:
         try:
@@ -770,11 +778,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return JSONResponse(status_code=400, content={"error": "INVALID_BATCH_ACTION", "details": str(exc)})
         if await get_series(series_id) is None:
             return JSONResponse(status_code=404, content={"error": "SERIES_NOT_FOUND"})
-        items = (
-            await batch_generate(series_id)
-            if payload.action == "generate"
-            else await batch_export(series_id)
-        )
+        try:
+            items = (
+                await batch_generate(series_id)
+                if payload.action == "generate"
+                else await batch_export(series_id, payload.aspect_ratio)
+            )
+        except SeriesError as exc:
+            return JSONResponse(status_code=400, content={"error": "BATCH_EXPORT_FAILED", "details": str(exc)})
         return JSONResponse(status_code=200, content={"items": items})
 
     # ---------- FR-1.5 凭证管理（只存引用） ----------
