@@ -5,11 +5,13 @@ import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../components/ui/card';
 import { Badge } from '../../components/ui/badge';
+import { useToast } from '../../components/ui/toast';
 
 /**
  * 工具页：质量检测（FR-16）、内容安全（FR-22）、生成缓存（FR-20）、媒体引擎。
  */
 export function ToolsPage() {
+  const toast = useToast();
   // 质检
   const [qualityAssetId, setQualityAssetId] = useState('');
   const [qualityKind, setQualityKind] = useState<'image' | 'video' | 'long_image'>('image');
@@ -29,17 +31,17 @@ export function ToolsPage() {
   const [media, setMedia] = useState<MediaResultView | null>(null);
 
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+
+  const fail = (e: unknown) => toast.error(e instanceof Error ? e.message : String(e));
 
   async function handleQuality() {
     if (!qualityAssetId.trim()) return;
     setBusy(true);
-    setError(null);
     try {
       const res = await api.checkQuality({ assetId: qualityAssetId.trim(), kind: qualityKind, prompt: qualityPrompt });
       setQuality(res);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      fail(e);
     } finally {
       setBusy(false);
     }
@@ -48,12 +50,11 @@ export function ToolsPage() {
   async function handleModeration() {
     if (!moderationText.trim()) return;
     setBusy(true);
-    setError(null);
     try {
       const res = await api.checkModeration(moderationText);
       setModeration(res);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      fail(e);
     } finally {
       setBusy(false);
     }
@@ -62,12 +63,11 @@ export function ToolsPage() {
   async function handleCacheLookup() {
     if (!cachePrompt.trim()) return;
     setBusy(true);
-    setError(null);
     try {
       const res = await api.cacheLookup({ prompt: cachePrompt, refImages: [], params: {}, model: '' });
       setCacheResult(res.hit ? `命中（hitCount=${res.hitCount}）` : '未命中');
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      fail(e);
     } finally {
       setBusy(false);
     }
@@ -77,12 +77,12 @@ export function ToolsPage() {
     const urls = mediaUrls.split(',').map((s) => s.trim()).filter(Boolean);
     if (urls.length === 0) return;
     setBusy(true);
-    setError(null);
     try {
       const res = await api.mediaStitch({ imageUrls: urls });
       setMedia(res);
+      toast.success('拼接完成');
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      fail(e);
     } finally {
       setBusy(false);
     }
@@ -98,8 +98,6 @@ export function ToolsPage() {
         <h1 className="text-2xl font-semibold tracking-tight">工具</h1>
         <p className="text-sm text-muted-foreground">质检（FR-16）· 内容安全（FR-22）· 缓存（FR-20）· 媒体引擎</p>
       </header>
-
-      {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
 
       {/* 质检 */}
       <Card>

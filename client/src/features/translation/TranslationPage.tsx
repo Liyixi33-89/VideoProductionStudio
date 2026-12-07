@@ -5,29 +5,29 @@ import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../components/ui/card';
 import { Badge } from '../../components/ui/badge';
+import { useToast } from '../../components/ui/toast';
 
 /**
  * 多语种译配页（FR-12.5）：为规格生成目标语言译文，不改写源规格快照。
  */
 export function TranslationPage() {
   const { specId } = useParams<{ specId: string }>();
+  const toast = useToast();
   const [language, setLanguage] = useState('en');
   const [translations, setTranslations] = useState<TranslationView[]>([]);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+
+  const fail = (e: unknown) => toast.error(e instanceof Error ? e.message : String(e));
 
   async function handleGenerate() {
     if (!specId || !language.trim()) return;
     setBusy(true);
-    setError(null);
-    setNotice(null);
     try {
       const view = await api.generateTranslations(specId, language.trim());
       setTranslations((prev) => [...prev.filter((t) => t.language !== view.language), view]);
-      setNotice(`已生成 ${view.language} 译文`);
+      toast.success(`已生成 ${view.language} 译文`);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      fail(e);
     } finally {
       setBusy(false);
     }
@@ -35,12 +35,11 @@ export function TranslationPage() {
 
   async function handleList() {
     if (!specId) return;
-    setError(null);
     try {
       const res = await api.listTranslations(specId);
       setTranslations(res.items);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      fail(e);
     }
   }
 
@@ -54,9 +53,6 @@ export function TranslationPage() {
         <h1 className="text-2xl font-semibold tracking-tight">多语种译配</h1>
         <p className="text-sm text-muted-foreground">规格 {specId ?? '—'} · 译文不改写源规格（FR-12.5）</p>
       </header>
-
-      {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
-      {notice && <p className="text-sm text-success" role="status">{notice}</p>}
 
       <Card>
         <CardHeader>

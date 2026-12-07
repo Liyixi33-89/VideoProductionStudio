@@ -5,12 +5,14 @@ import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../components/ui/card';
 import { Badge } from '../../components/ui/badge';
+import { useToast } from '../../components/ui/toast';
 
 /**
  * 角色妆造 + 一致性检测页（迭代一 FR-14 / FR-17）。
  * 妆造：身份特征固定、外观可变；一致性：锚点比对（只读）。
  */
 export function CharacterPage() {
+  const toast = useToast();
   const [characterId, setCharacterId] = useState('');
   const [looks, setLooks] = useState<CharacterLookView[]>([]);
   const [consistency, setConsistency] = useState<CharacterConsistencyView | null>(null);
@@ -20,33 +22,31 @@ export function CharacterPage() {
   const [identityProfile, setIdentityProfile] = useState('');
   const [assetIds, setAssetIds] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+
+  const fail = (e: unknown) => toast.error(e instanceof Error ? e.message : String(e));
 
   async function handleListLooks() {
     if (!characterId.trim()) return;
-    setError(null);
     try {
       const res = await api.listLooks(characterId.trim());
       setLooks(res.items);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      fail(e);
     }
   }
 
   async function handleCreateLook() {
     if (!characterId.trim() || !outfit.trim()) return;
     setBusy(true);
-    setError(null);
     try {
       await api.createLook(characterId.trim(), { outfit, makeup, hairstyle, accessories: [] });
-      setNotice('妆造已创建');
+      toast.success('妆造已创建');
       setOutfit('');
       setMakeup('');
       setHairstyle('');
       await handleListLooks();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      fail(e);
     } finally {
       setBusy(false);
     }
@@ -54,20 +54,19 @@ export function CharacterPage() {
 
   async function handleCheckConsistency() {
     if (!characterId.trim()) return;
-    setError(null);
     try {
       let profile: Record<string, unknown> = {};
       try {
         profile = identityProfile.trim() ? JSON.parse(identityProfile) : {};
       } catch {
-        setError('身份特征必须是合法 JSON');
+        toast.error('身份特征必须是合法 JSON');
         return;
       }
       const ids = assetIds.split(',').map((s) => s.trim()).filter(Boolean);
       const res = await api.checkCharacterConsistency(characterId.trim(), profile, ids);
       setConsistency(res);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      fail(e);
     }
   }
 
@@ -81,9 +80,6 @@ export function CharacterPage() {
         <h1 className="text-2xl font-semibold tracking-tight">角色妆造 & 一致性</h1>
         <p className="text-sm text-muted-foreground">FR-14 妆造分离 + FR-17 一致性检测</p>
       </header>
-
-      {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
-      {notice && <p className="text-sm text-success" role="status">{notice}</p>}
 
       {/* 妆造 */}
       <Card>

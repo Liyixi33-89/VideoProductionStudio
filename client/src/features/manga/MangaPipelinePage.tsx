@@ -5,6 +5,8 @@ import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../components/ui/card';
 import { Badge } from '../../components/ui/badge';
+import { LazyImage } from '../../components/ui/lazy-image';
+import { useToast } from '../../components/ui/toast';
 
 /**
  * 动漫产线页：画格生成 → 逐格确认/重绘/适配 → 气泡排版导出。
@@ -12,89 +14,87 @@ import { Badge } from '../../components/ui/badge';
  */
 export function MangaPipelinePage() {
   const { projectId, specId } = useParams<{ projectId: string; specId: string }>();
+  const toast = useToast();
   const [spec, setSpec] = useState<SpecVersionView | null>(null);
   const [panels, setPanels] = useState<MangaPanelView[]>([]);
   const [compose, setCompose] = useState<ComposePagesResultView | null>(null);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+
+  const fail = (e: unknown) => toast.error(e instanceof Error ? e.message : String(e));
 
   useEffect(() => {
     if (!specId) return;
     api.getSpec(specId)
       .then(setSpec)
-      .catch((e) => setError(e instanceof Error ? e.message : String(e)));
+      .catch(fail);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [specId]);
 
   async function handleGeneratePanels() {
     if (!specId) return;
     setBusy(true);
-    setError(null);
-    setNotice(null);
     try {
       const res = await api.generatePanels(specId);
       setPanels(res.items);
-      setNotice(`已生成 ${res.items.length} 个画格`);
+      toast.success(`已生成 ${res.items.length} 个画格`);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      fail(e);
     } finally {
       setBusy(false);
     }
   }
 
   async function handleApprove(panelId: string) {
-    setError(null);
     try {
       const updated = await api.approvePanel(panelId);
       setPanels((prev) => prev.map((p) => (p.id === panelId ? updated : p)));
+      toast.success('已通过');
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      fail(e);
     }
   }
 
   async function handleReject(panelId: string) {
     if (!reason.trim()) return;
-    setError(null);
     try {
       const updated = await api.rejectPanel(panelId, reason);
       setPanels((prev) => prev.map((p) => (p.id === panelId ? updated : p)));
       setReason('');
+      toast.info('已驳回');
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      fail(e);
     }
   }
 
   async function handleRegenerate(panelId: string) {
-    setError(null);
     try {
       const updated = await api.regeneratePanel(panelId);
       setPanels((prev) => [...prev.filter((p) => p.id !== panelId), updated]);
+      toast.success('已重绘');
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      fail(e);
     }
   }
 
   async function handleAdapt(panelId: string) {
-    setError(null);
     try {
       await api.adaptPanel(panelId);
-      setNotice(`画格 ${panelId} 已提交适配`);
+      toast.success(`画格 ${panelId} 已提交适配`);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      fail(e);
     }
   }
 
   async function handleCompose(format: 'pdf' | 'png') {
     if (!specId) return;
     setBusy(true);
-    setError(null);
     try {
       const res = await api.composePages(specId, format);
       setCompose(res);
-      setNotice(`排版完成（${res.panelCount} 格）`);
+      toast.success(`排版完成（${res.panelCount} 格）`);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      fail(e);
     } finally {
       setBusy(false);
     }
@@ -118,9 +118,6 @@ export function MangaPipelinePage() {
           {spec && <Badge className="ml-2">{spec.status}</Badge>}
         </p>
       </header>
-
-      {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
-      {notice && <p className="text-sm text-success" role="status">{notice}</p>}
 
       {/* 画格阶段 */}
       <Card>
@@ -150,7 +147,7 @@ export function MangaPipelinePage() {
                     <p className="mt-1 text-xs text-muted-foreground">气泡：{p.bubbleText.join(' / ')}</p>
                   )}
                   {p.imageUrl && (
-                    <img src={p.imageUrl} alt={p.id} className="mt-2 h-32 w-auto rounded-md object-cover" />
+                    <LazyImage src={p.imageUrl} alt={p.id} className="mt-2 h-32 w-56" />
                   )}
                   {!p.approvedAt && (
                     <div className="mt-2 flex flex-wrap items-center gap-2">

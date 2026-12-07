@@ -5,6 +5,8 @@ import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../components/ui/card';
 import { Badge } from '../../components/ui/badge';
+import { LazyImage } from '../../components/ui/lazy-image';
+import { useToast } from '../../components/ui/toast';
 
 /**
  * 短剧产线页：关键帧生成 → 逐镜确认/重绘 → 视频生成 → 合成导出。
@@ -12,88 +14,88 @@ import { Badge } from '../../components/ui/badge';
  */
 export function DramaPipelinePage() {
   const { projectId, specId } = useParams<{ projectId: string; specId: string }>();
+  const toast = useToast();
   const [spec, setSpec] = useState<SpecVersionView | null>(null);
   const [keyframes, setKeyframes] = useState<KeyframeView[]>([]);
   const [videos, setVideos] = useState<VideoClipView[]>([]);
   const [compose, setCompose] = useState<ComposeResultView | null>(null);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+
+  const fail = (e: unknown) => toast.error(e instanceof Error ? e.message : String(e));
 
   const loadVideos = useCallback(() => {
     if (!specId) return;
     api.listVideos(specId)
       .then((res) => setVideos(res.items))
-      .catch((e) => setError(e instanceof Error ? e.message : String(e)));
+      .catch(fail);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [specId]);
 
   useEffect(() => {
     if (!specId) return;
     api.getSpec(specId)
       .then(setSpec)
-      .catch((e) => setError(e instanceof Error ? e.message : String(e)));
+      .catch(fail);
     loadVideos();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [specId, loadVideos]);
 
   async function handleGenerateKeyframes() {
     if (!specId) return;
     setBusy(true);
-    setError(null);
-    setNotice(null);
     try {
       const res = await api.generateKeyframes(specId);
       setKeyframes(res.items);
-      setNotice(`已生成 ${res.items.length} 个关键帧`);
+      toast.success(`已生成 ${res.items.length} 个关键帧`);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      fail(e);
     } finally {
       setBusy(false);
     }
   }
 
   async function handleApprove(keyframeId: string) {
-    setError(null);
     try {
       const updated = await api.approveKeyframe(keyframeId);
       setKeyframes((prev) => prev.map((k) => (k.id === keyframeId ? updated : k)));
+      toast.success('已通过');
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      fail(e);
     }
   }
 
   async function handleReject(keyframeId: string) {
     if (!reason.trim()) return;
-    setError(null);
     try {
       const updated = await api.rejectKeyframe(keyframeId, reason);
       setKeyframes((prev) => prev.map((k) => (k.id === keyframeId ? updated : k)));
       setReason('');
+      toast.info('已驳回');
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      fail(e);
     }
   }
 
   async function handleRegenerate(keyframeId: string) {
-    setError(null);
     try {
       const updated = await api.regenerateKeyframe(keyframeId);
       setKeyframes((prev) => [...prev.filter((k) => k.id !== keyframeId), updated]);
+      toast.success('已重绘');
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      fail(e);
     }
   }
 
   async function handleGenerateVideos() {
     if (!specId) return;
     setBusy(true);
-    setError(null);
     try {
       const res = await api.generateVideos(specId);
       setVideos(res.items);
-      setNotice(`已生成 ${res.items.length} 个视频片段`);
+      toast.success(`已生成 ${res.items.length} 个视频片段`);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      fail(e);
     } finally {
       setBusy(false);
     }
@@ -102,13 +104,12 @@ export function DramaPipelinePage() {
   async function handleCompose() {
     if (!specId) return;
     setBusy(true);
-    setError(null);
     try {
       const res = await api.composeVideo(specId);
       setCompose(res);
-      setNotice('合成完成');
+      toast.success('合成完成');
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      fail(e);
     } finally {
       setBusy(false);
     }
@@ -133,9 +134,6 @@ export function DramaPipelinePage() {
           {spec && <Badge className="ml-2">{spec.status}</Badge>}
         </p>
       </header>
-
-      {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
-      {notice && <p className="text-sm text-success" role="status">{notice}</p>}
 
       {/* 关键帧阶段 */}
       <Card>
@@ -164,7 +162,7 @@ export function DramaPipelinePage() {
                   </div>
                   <p className="mt-1 line-clamp-2 text-muted-foreground">{kf.prompt}</p>
                   {kf.url && (
-                    <img src={kf.url} alt={kf.shotId} className="mt-2 h-32 w-auto rounded-md object-cover" />
+                    <LazyImage src={kf.url} alt={kf.shotId} className="mt-2 h-32 w-56" />
                   )}
                   {!kf.approvedAt && !kf.supersededById && (
                     <div className="mt-2 flex flex-wrap items-center gap-2">

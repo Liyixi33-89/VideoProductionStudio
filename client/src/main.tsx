@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createBrowserRouter, RouterProvider } from 'react-router-dom';
 import './index.css';
+import { ToastProvider } from './components/ui/toast';
 import { WorkspacePage } from './features/workspace/WorkspacePage';
 import { SpecPage } from './features/spec/SpecPage';
 import { SettingsPage } from './features/settings/SettingsPage';
@@ -28,6 +29,8 @@ const router = createBrowserRouter([
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <RouterProvider router={router} />
+    <ToastProvider>
+      <RouterProvider router={router} />
+    </ToastProvider>
   </StrictMode>,
 );
