@@ -230,4 +230,21 @@
 
 - 边界：LLM/图像/视频已消费 Key；翻译、视觉识别、TTS 仍是确定性 mock，待替换对应函数即可，契约不变。
 
+---
+
+## 13. 本轮补齐：M6 验收（跨集一致性 + 真实批量导出产物，2026-12-04）
+
+| 项 | 处理 | 回归测试 |
+|----|------|----------|
+| 跨集一致性校验 | 新增 `validate_series_consistency()` / `GET /series/{id}/consistency`：比较各集 APPROVED 规格的画风是否等于系列画风、角色集合是否一致、`appearance/costume/referenceImageUrl` 锚点是否漂移且绑定系列级 `CharacterAsset`，并检测重复生成身份板/三视图；返回 `consistent/verified/checks/issues/warnings`，只读不改快照 | `test_consistency_passes_when_series_anchors_are_shared`、`test_consistency_detects_style_anchor_drift_and_duplicate_identity_board` |
+| 真实批量导出产物 | `batch_export(series_id, aspect_ratio)` 按输出目录约定落真实文件，不再只返回只读清单：`manifest.json` + `episode-NN/episode.json` + 从 `RenderJob.outputUrl` 复制的 mp4/png/pdf；`mock://`/远程 URL 标 `skipped`，不重新生成；目录先验空重建，导出幂等 | `test_batch_export_writes_real_artifacts_and_manifest`、`test_batch_export_rejects_unsupported_aspect_ratio` |
+| 多比例输出（FR-12.4） | `BatchActionRequest` / Zod `BatchActionRequestSchema` 增加 `aspectRatio`（16:9 默认，9:16 可选）；网关 Zod 契约门与 UI 比例选择同步 | `server/src/routes/business.test.ts`：非法比例 400 且不过进程 |
+| 网关/UI 打通 | `GET /series/:id/consistency` 代理注册；客户端 `batchSeries(..., aspectRatio)`、`getSeriesConsistency()` 与系列页一致性报告、落盘路径/产物数展示 | 四端 `tsc --noEmit` + 网关 7 项测试通过 |
+
+- **输出目录约定**：沿用 `WORKER_<KIND>_OUTPUT_DIR` → `./data/<kind>`，新增 `WORKER_EXPORT_OUTPUT_DIR`（默认 `./data/exports`，见 `worker/.env.example`）。导出布局为 `<root>/<series>/<16x9|9x16>/{manifest.json,episode-NN/episode.json,episode-NN/<真实文件>}`。
+- **验收产物样例**：`data/exports/series_m6-acceptance/9x16/` 已由隔离 DB 端到端生成（2 集、2 个由 FFmpeg 真实 libx264 合成的 mp4，均带 `ftyp` 头、约 5.4 KB，一致性 `consistent=true`）；`data/` 被 gitignore，仅作产物证据。
+- **媒体引擎适配**：`run_ffmpeg()` 的 stdout/stderr 由管道改为临时文件重定向，避免长视频输出驻留内存，同时规避受限 Windows 环境命名管道不可用（`WinError 5`）；返回 `(stdout, stderr)` 契约与失败时 stderr 摘要不变。
+- **回归结果**：worker 全量 85 项 pytest 全通过（含 3 项真实 FFmpeg 合成用例）；四端 `tsc --noEmit` 与网关 7 项测试通过。
+- 逐项验收映射、产物清单与边界见 `docs/m6-acceptance.md`。
+
 

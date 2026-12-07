@@ -581,7 +581,7 @@ POST /config/providers/select     // { role, providerId, model?, baseUrl?, apiKe
 GET  /config/media                // ffmpeg 路径、输出目录、可用性（无需 API Key）
 POST /production/plan             // { mode: slideshow|image_to_video|hybrid } → 链路/可行性
 POST /media/stitch                // 多图纵向拼接长图（无 AI API）
-POST /media/slideshow             // 图片合成视频：真实 FFmpeg → MP4（无需视频生成模型）
+POST /media/slideshow             // 图片合成视频：真实 FFmpeg → MP4（无需视频生成模型；stdout/stderr 重定向临时文件而非管道）
 ```
 
 - 环境变量样例见 `worker/.env.example`；未配置 provider 时对应端口回退 mock，保持无 Key 开发链路可用。
@@ -601,6 +601,8 @@ POST /media/slideshow             // 图片合成视频：真实 FFmpeg → MP4�
 - 禁止各镜头独立生成角色外观描述。
 - **系列级复用（ADR-9）**：同系列的 `characters` / `locations` 参考图（三视图/身份板/场景参考图）跨集复用，不逐集重抽；`Prop` 资产库提供道具/服装/场景/载具的可复用参考。
 - **画风统一（P2）**：`StoryBible.style` 可引用 `VisualStyle` 预设 id（如 `anime-clean` / `guofeng-ink` / `cyberpunk-neon`），`promptPrefix` 在每个生成节点前统一注入，`negativePrompt` 作为该画风通用负面词，保证整部剧视觉调性一致。
+- **跨集一致性校验（M6）**：`GET /series/{seriesId}/consistency` 只读比较各集 APPROVED 规格的画风、角色集合、`appearance/costume/referenceImageUrl` 锚点与系列级 `CharacterAsset`，并检测重复生成身份板/三视图；返回 `consistent` / `verified` / `checks` / `issues`，不修改规格快照。
+- **批量导出产物目录（M6）**：沿用 `WORKER_<KIND>_OUTPUT_DIR` → `./data/<kind>` 约定，新增 `WORKER_EXPORT_OUTPUT_DIR`（默认 `./data/exports`）；`POST /series/{seriesId}/batch {"action":"export","aspectRatio":"16:9|9:16"}` 在 `<root>/<series>/<16x9|9x16>/` 落 `manifest.json`、`episode-NN/episode.json` 与从 `RenderJob.outputUrl` 复制的真实文件；`mock://` / 远程 URL 记 `skipped`，不重新生成。
 
 ### 8.2 重试预算
 

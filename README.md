@@ -34,14 +34,15 @@
 - [x] 横切：系列/剧集层级、智能分镜结构化字段、消耗账本、WorkflowRun 状态机与显式恢复、画风预设、故障转移链
 - [x] P2：ControlNet 草图/骨架/深度控制 + 排版视觉特效（集中线/速度线/拟声字贴纸）
 - [x] §2 遗留：角色定妆照/三视图生成链路（`CharacterAsset`）+ 字幕条/旁白矩形框的排版区分
-- [x] `pytest` 78 项通过 + 全仓 `tsc --noEmit` 通过
+- [x] `pytest` 85 项通过（含真实 FFmpeg 合成）+ 全仓 `tsc --noEmit` 通过
 - [x] 真实 provider：理解 / 图像 / 视频三层独立配置 + 密钥引用；ControlNet 可选降级
 - [x] FFmpeg 合成：随包 `ffmpeg-static` 二进制 + 真实 MP4 输出；Pillow 排版已接入
 - [x] TS 网关业务路由代理：配置/媒体/协议/凭证/规格/关键帧/视频/画格/适配/译配/运行/渲染全部透传 worker；配置类请求先做 Zod 契约门
 - [x] 网关代理回归测试：`pnpm --filter @vps/server test`（6 项）
 - [x] M5 自定义与恢复：设置页（provider 分层选择 + 自定义协议注册/连接测试/删除）、预算上限（worker GET/PUT + Zod 契约门 + 工作台面板）、只读运行记录 + 规格源页显式恢复（WAITING_RECOVERY）
 - [x] M5 回归：worker pytest 81 项通过、全仓 `tsc --noEmit` 通过
-- [x] M6 系列化生产（FR-12 / ADR-9）：系列 → 剧集 → VideoProject 三级管理、统一画风与角色/场景锚点跨集复用、资产库（Prop）、按集批量生成与只读批量导出；规格挂靠系列时以系列级画风/锚点为准
+- [x] M6 系列化生产（FR-12 / ADR-9）：系列 → 剧集 → VideoProject 三级管理、统一画风与角色/场景锚点跨集复用、资产库（Prop）、按集批量生成；规格挂靠系列时以系列级画风/锚点为准
+- [x] M6 验收补齐：`GET /series/{id}/consistency` 跨集画风/角色锚点/身份板复用校验；批量导出按 `data/exports/<系列>/<16x9|9x16>/` 落真实文件（manifest + 逐集清单 + 复制产物），`9:16` 竖屏与 `16:9` 横屏可选；验收报告见 `docs/m6-acceptance.md`
 
 ## 快速开始
 
