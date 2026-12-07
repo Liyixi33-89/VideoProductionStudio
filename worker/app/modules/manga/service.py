@@ -12,6 +12,8 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from types import SimpleNamespace
+from typing import Any
 
 from sqlalchemy import select
 
@@ -21,6 +23,7 @@ from ...contracts.protocols import (
     ImageGenerationRequest,
     InpaintRequest,
     LayoutPanel,
+    JobStatus,
     LayoutRequest,
     MaskMode,
     TextBoxKind,
@@ -30,7 +33,7 @@ from ...models import MangaPage as MangaPageRow
 from ...models import MangaPanel as MangaPanelRow
 from ...models import RenderJob, SpecVersion
 from ..character.service import resolve_reference_images
-from ..protocols.mock import compose_layout, mock_inpaint_port
+from ..protocols.mock import compose_layout, mock_image_port, mock_inpaint_port
 from ..protocols.registry import protocol_registry
 from ..protocols.resolver import (
     get_port,
@@ -47,6 +50,62 @@ class MangaError(ValueError):
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+async def _mock_fallback(req, reason: str | None) -> tuple[Any, str | None]:
+    """统一降级到 mock 端口，保留上游给出的原因。"""
+    job = await mock_image_port.submit(req)
+    job = await wait_for_job(mock_image_port, job.job_id)
+    return job, reason
+
+
+_HY4_TOOL_SIZES = {
+    "1:1": "1024x1024",
+    "16:9": "1536x1024",
+    "9:16": "1024x1536",
+    "4:3": "1024x768",
+    "3:4": "768x1024",
+}
+
+
+async def _submit_image_with_fallback(port, req) -> tuple[Any, str | None]:
+    """真实图像 provider 失败时降级到 mock，保证产线不中断。
+
+    返回 (job, degrade_reason)；degrade_reason 会写入 MangaPanel 并在前端回显，
+    避免「真实 Key 无生图权限」这类问题表现为 500 或空白图片。
+
+    hy4-flash / hy4-image 单独处理：画格生图改走内置 generate_image 工具
+    （与 chat/completions 的 tool_calls 共用同一实现），不再经旧 HttpGenerationAdapter。
+    """
+    tool_reason: str | None = None
+    if isinstance(req, ImageGenerationRequest) and port_provider_id(port) == "hy4-image":
+        try:
+            from ..tools.generate_image import GenerateImageTool
+
+            tool = GenerateImageTool.from_settings()
+            size = _HY4_TOOL_SIZES.get(getattr(req, "aspect_ratio", None), "1024x1024")
+            path = await tool.generate_asset(req.prompt, size)
+            job = SimpleNamespace(
+                job_id=f"hy4-image:{req.idem_key}",
+                status=JobStatus.done,
+                result_url=path.resolve().as_uri(),
+                degrade_reason=None,
+            )
+            return job, None
+        except Exception as exc:  # noqa: BLE001 - 失败照旧降级，但回显真实原因
+            tool_reason = (
+                f"hy4-image 生图工具调用失败（{type(exc).__name__}: {exc}），已降级为 mock 占位图"
+            )
+            return await _mock_fallback(req, tool_reason)
+    try:
+        job = await port.submit(req)
+        job = await wait_for_job(port, job.job_id)
+        if job.status.value == "done" and job.result_url:
+            return job, None
+        reason = f"真实图像 provider 返回 {job.status.value}，已降级为 mock 占位图"
+    except Exception as exc:  # noqa: BLE001 - 任何 provider 失败都不应中断产线
+        reason = f"真实图像 provider 调用失败（{type(exc).__name__}），已降级为 mock 占位图"
+    return await _mock_fallback(req, reason)
 
 
 # ---------- ControlNet 能力判定（P2） ----------
@@ -248,6 +307,9 @@ async def generate_panels(spec_id: str, protocol_id: str | None = None) -> list[
     """逐格生成图片（复用 mock image port，落 MangaPanel）。
 
     protocolId 可选：用于判定 ControlNet 能力；未指定时以 mock 图像端口声明为准。
+
+    幂等：同一 spec 重复调用时复用已存在的页面/画格行，只补生成缺失的画格；
+    始终按脚本顺序返回全部画格，避免固定 id 重复插入触发 UNIQUE 冲突。
     """
     async with get_session() as session:
         spec = await session.get(SpecVersion, spec_id)
@@ -256,6 +318,11 @@ async def generate_panels(spec_id: str, protocol_id: str | None = None) -> list[
         if spec.status != "APPROVED":
             raise MangaError(f"spec '{spec_id}' must be APPROVED")
         if not spec.panel_script_json:
+            if spec.kind == "drama":
+                raise MangaError(
+                    f"spec '{spec_id}' 是短剧规格（kind=drama），只有 shotList、没有 panelScript；"
+                    "请走短剧产线（/specs/{id}/keyframes），或新建 kind=manga 规格后再生成画格"
+                )
             raise MangaError(f"spec '{spec_id}' has no panelScript")
 
         story_bible = spec.story_bible_json
@@ -270,28 +337,44 @@ async def generate_panels(spec_id: str, protocol_id: str | None = None) -> list[
             page_id = page.get("id")
             if not page_id:
                 continue
-            # 智能分格（P1）：显式 layoutSpec 优先，缺失时按形状/顺序自动生成错落布局
             panels = page.get("panels", [])
-            layout_spec = page.get("layoutSpec") or auto_layout(
-                panels,
-                page_size=spec.panel_script_json.get("pageSize", "a4"),
-                reading_direction=spec.panel_script_json.get("readingDirection", "ltr"),
-            )
-            # 建页面行
-            page_row = MangaPageRow(
-                id=f"{spec_id}:{page_id}",
-                project_id=spec.project_id,
-                page_index=page.get("index", 0),
-                layout_spec=layout_spec,
-                status="generating",
-                created_at=_now(),
-            )
-            session.add(page_row)
-            await session.commit()
+            page_row_id = f"{spec_id}:{page_id}"
+
+            # 幂等：页面行已存在则复用，不再插入固定 id（否则重复调用触发 UNIQUE 冲突）
+            page_row = await session.get(MangaPageRow, page_row_id)
+            if page_row is None:
+                # 智能分格（P1）：显式 layoutSpec 优先，缺失时按形状/顺序自动生成错落布局
+                layout_spec = page.get("layoutSpec") or auto_layout(
+                    panels,
+                    page_size=spec.panel_script_json.get("pageSize", "a4"),
+                    reading_direction=spec.panel_script_json.get("readingDirection", "ltr"),
+                )
+                page_row = MangaPageRow(
+                    id=page_row_id,
+                    project_id=spec.project_id,
+                    page_index=page.get("index", 0),
+                    layout_spec=layout_spec,
+                    status="generating",
+                    created_at=_now(),
+                )
+                session.add(page_row)
+                await session.commit()
+
+            # 已生成的画格直接复用，只补生成缺失的画格（按脚本顺序返回）
+            existing = (
+                await session.execute(
+                    select(MangaPanelRow).where(MangaPanelRow.page_id == page_row_id)
+                )
+            ).scalars().all()
+            existing_by_id = {row.id: row for row in existing}
 
             for panel in panels:
                 panel_id = panel.get("id")
                 if not panel_id:
+                    continue
+                row_id = f"{spec_id}:{page_id}:{panel_id}"
+                if row_id in existing_by_id:
+                    results.append(_panel_to_view(existing_by_id[row_id]))
                     continue
                 control = _normalize_control(panel.get("control"))
                 control_degrade = (
@@ -301,7 +384,7 @@ async def generate_panels(spec_id: str, protocol_id: str | None = None) -> list[
                 )
                 prompt = _build_panel_prompt(story_bible, panel, control_supported=supports_control)
                 ref_images = await _panel_ref_images(session, story_bible, panel)
-                idem_key = f"{spec_id}:{page_id}:{panel_id}:v1"
+                idem_key = f"{row_id}:v1"
                 req = _image_request(
                     prompt,
                     ref_images,
@@ -310,16 +393,13 @@ async def generate_panels(spec_id: str, protocol_id: str | None = None) -> list[
                     negative_prompt=negative_prompt,
                 )
                 port = get_port(ProviderRole.image, protocol_id)
-                job = await port.submit(req)
-                job = await wait_for_job(port, job.job_id)
-                if job.status.value != "done":
-                    raise MangaError(f"panel generation failed for '{panel_id}': {job.status.value}")
+                job, fallback_reason = await _submit_image_with_fallback(port, req)
                 control_degrade = _merge_degrade_reasons(
-                    control_degrade, getattr(job, "degrade_reason", None)
+                    control_degrade, fallback_reason, getattr(job, "degrade_reason", None)
                 )
 
                 row = MangaPanelRow(
-                    id=f"{spec_id}:{page_id}:{panel_id}",
+                    id=row_id,
                     page_id=page_row.id,
                     order=panel.get("order", 0),
                     shape=panel.get("shape", "rect"),
@@ -342,6 +422,11 @@ async def generate_panels(spec_id: str, protocol_id: str | None = None) -> list[
                 )
                 session.add(row)
                 results.append(_panel_to_view(row))
+                await session.commit()
+
+            # 页面所有画格就绪后标记完成（修复状态长期停留在 generating）
+            if page_row.status != "done":
+                page_row.status = "done"
                 await session.commit()
 
         return results
@@ -422,7 +507,8 @@ async def regenerate_panel(
                 )
                 if port_provider_id(port) == "mock":
                     port = mock_inpaint_port  # mock 保留独立 inpaint 端口，便于冒烟
-                job = await port.submit(req)
+                job, fallback_reason = await _submit_image_with_fallback(port, req)
+                inpaint_degrade = _merge_degrade_reasons(inpaint_degrade, fallback_reason)
                 mode = "inpaint"
             else:
                 # FR-13.3：能力不支持 → 降级整图重绘并记录原因
@@ -448,11 +534,8 @@ async def regenerate_panel(
                 control=control if supports_control else None,
                 negative_prompt=negative_prompt,
             )
-            job = await port.submit(req)
-
-        job = await wait_for_job(port, job.job_id)
-        if job.status.value != "done":
-            raise MangaError(f"panel regeneration failed: {job.status.value}")
+            job, fallback_reason = await _submit_image_with_fallback(port, req)
+            control_degrade = _merge_degrade_reasons(control_degrade, fallback_reason)
 
         panel.image_url = job.result_url
         panel.regenerate_mode = mode

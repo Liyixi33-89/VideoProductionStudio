@@ -161,18 +161,22 @@ export function SpecPage() {
             <CardDescription>选择产线继续生成</CardDescription>
           </CardHeader>
           <CardContent className="flex gap-2">
-            <Link
-              to={`/projects/${projectId}/specs/${specId}/drama`}
-              className="inline-flex h-9 items-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90"
-            >
-              短剧产线
-            </Link>
-            <Link
-              to={`/projects/${projectId}/specs/${specId}/manga`}
-              className="inline-flex h-9 items-center rounded-md border border-input bg-background px-4 text-sm font-medium hover:bg-muted"
-            >
-              动漫产线
-            </Link>
+            {spec.kind !== 'manga' && (
+              <Link
+                to={`/projects/${projectId}/specs/${specId}/drama`}
+                className="inline-flex h-9 items-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+              >
+                短剧产线
+              </Link>
+            )}
+            {spec.kind !== 'drama' && (
+              <Link
+                to={`/projects/${projectId}/specs/${specId}/manga`}
+                className="inline-flex h-9 items-center rounded-md border border-input bg-background px-4 text-sm font-medium hover:bg-muted"
+              >
+                动漫产线
+              </Link>
+            )}
             <Link
               to={`/specs/${specId}/translations`}
               className="inline-flex h-9 items-center rounded-md border border-input bg-background px-4 text-sm font-medium hover:bg-muted"

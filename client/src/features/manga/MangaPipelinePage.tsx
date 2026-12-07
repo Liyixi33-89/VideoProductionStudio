@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { api, type ComposePagesResultView, type MangaPanelView, type SpecVersionView } from '../../lib/api';
 import { Button } from '../../components/ui/button';
@@ -20,6 +20,7 @@ export function MangaPipelinePage() {
   const [compose, setCompose] = useState<ComposePagesResultView | null>(null);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
+  const generatingRef = useRef(false); // 防止 busy 状态更新前的连点重复提交
 
   const fail = (e: unknown) => toast.error(e instanceof Error ? e.message : String(e));
 
@@ -32,7 +33,8 @@ export function MangaPipelinePage() {
   }, [specId]);
 
   async function handleGeneratePanels() {
-    if (!specId) return;
+    if (!specId || generatingRef.current) return;
+    generatingRef.current = true;
     setBusy(true);
     try {
       const res = await api.generatePanels(specId);
@@ -41,6 +43,7 @@ export function MangaPipelinePage() {
     } catch (e) {
       fail(e);
     } finally {
+      generatingRef.current = false;
       setBusy(false);
     }
   }
@@ -119,6 +122,15 @@ export function MangaPipelinePage() {
         </p>
       </header>
 
+      {spec && spec.kind !== 'manga' && (
+        <Card>
+          <CardContent className="pt-6 text-sm text-muted-foreground">
+            该规格类型为「{spec.kind}」，只有 shotList、没有 panelScript，无法生成画格。
+            请返回工作台用「动漫」类型重新生成并提交规格，或使用短剧产线。
+          </CardContent>
+        </Card>
+      )}
+
       {/* 画格阶段 */}
       <Card>
         <CardHeader>
@@ -126,7 +138,10 @@ export function MangaPipelinePage() {
           <CardDescription>仅 APPROVED 规格可生成；逐格强制确认</CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
-          <Button onClick={() => void handleGeneratePanels()} disabled={busy}>
+          <Button
+            onClick={() => void handleGeneratePanels()}
+            disabled={busy || !spec || spec.kind !== 'manga'}
+          >
             生成画格
           </Button>
 

@@ -874,6 +874,119 @@ async def test_generate_spec_draft_rejects_dangling_refs(monkeypatch):
         await generate_spec_draft(LLMConfig("http://x", "k", "m"), "drama", "idea", [])
 
 
+# ---------- 图像 provider：复用 LLM Key + 失败降级 ----------
+
+
+def test_hy4_image_preset_reuses_llm_key_env(monkeypatch):
+    """hy4-image 预设复用 LLM_API_KEY，无需单独 IMAGE_API_KEY。"""
+    from app.modules.protocols.providers import HY4_IMAGE, presets_for_role
+    from app.contracts.production import ProviderRole
+
+    assert HY4_IMAGE in presets_for_role(ProviderRole.image)
+    assert "LLM_API_KEY" in HY4_IMAGE.key_env[ProviderRole.image]
+
+
+@pytest.mark.asyncio
+async def test_image_port_shares_llm_key_without_image_config(monkeypatch):
+    """图像未单独配置但 LLM 有 Key 时，自动走 hy4-image 而非 mock。"""
+    from app.config import Settings
+    from app.modules.protocols.resolver import ProviderResolver
+    from app.modules.protocols.providers import HY4_IMAGE
+    from app.contracts.production import ProviderRole
+
+    monkeypatch.setenv("LLM_API_KEY", "shared-key-for-test")
+    monkeypatch.delenv("IMAGE_API_KEY", raising=False)
+    resolver = ProviderResolver(Settings())
+    port = resolver.resolve(ProviderRole.image)
+    assert getattr(port, "config", None) is not None
+    assert port.config.preset.id == HY4_IMAGE.id
+    assert port.config.api_key == "shared-key-for-test"
+
+
+@pytest.mark.asyncio
+async def test_manga_image_provider_failure_degrades_to_mock(tmp_path, monkeypatch):
+    """真实 provider 无生图权限时降级为 mock 占位图，不中断产线且回显 degradeReason。"""
+    from app.db import init_engine, init_schema, dispose_engine
+    from app.config import Settings
+    from app.modules.spec.service import approve_spec, commit_spec
+    from app.modules.manga import service as manga_service
+    from app.modules.manga.service import generate_panels
+
+    init_engine(Settings(database_url=f"sqlite+aiosqlite:///{tmp_path / 'degrade.db'}"))
+    await init_schema()
+
+    from app.models import VideoProject
+    async with get_session() as session:
+        session.add(VideoProject(id="p1", source_text="", status="DRAFTING", created_at="t", updated_at="t"))
+        await session.commit()
+
+    bible = {"id": "b1", "projectId": "p1", "version": 1, "logline": "x", "genre": "manga",
+             "style": "anime-clean", "characters": [], "locations": [], "constraints": []}
+    panel_script = {
+        "id": "ps1", "projectId": "p1", "bibleVersionId": "b1", "version": 1,
+        "readingDirection": "rtl", "pageSize": "a4",
+        "pages": [{
+            "id": "pg1", "projectId": "p1", "index": 0,
+            "panels": [{"id": "mp1", "order": 0, "shape": "rect", "visualPrompt": "x", "bubbleText": []}],
+            "layoutSpec": {},
+        }],
+    }
+    spec = await commit_spec("p1", "manga", bible, panel_script=panel_script)
+    await approve_spec(spec.id)
+
+    class BrokenPort:
+        def capabilities(self):
+            from app.contracts.protocols import Capabilities
+            return Capabilities(supportsRefImages=False, supportsImageToVideo=False)
+
+        async def submit(self, req):
+            raise RuntimeError("API_KEY_NOT_GRANTED")
+
+    monkeypatch.setattr(manga_service, "get_port", lambda *a, **kw: BrokenPort())
+    panels = await generate_panels(spec.id)
+    assert len(panels) == 1
+    assert panels[0]["imageUrl"].startswith("mock://asset/")
+    assert "降级" in (panels[0]["degradeReason"] or "")
+
+    await dispose_engine()
+
+
+@pytest.mark.asyncio
+async def test_generate_panels_rejects_drama_spec_with_actionable_message(tmp_path):
+    """drama 规格没有 panelScript：报错应说明种类不匹配并给出下一步，而不是含糊的 has no panelScript。"""
+    from app.db import init_engine, init_schema, dispose_engine
+    from app.config import Settings
+    from app.models import VideoProject
+    from app.modules.spec.service import approve_spec, commit_spec
+    from app.modules.manga.service import MangaError, generate_panels
+
+    init_engine(Settings(database_url=f"sqlite+aiosqlite:///{tmp_path / 'kind.db'}"))
+    await init_schema()
+    async with get_session() as session:
+        session.add(VideoProject(id="p1", source_text="", status="DRAFTING", created_at="t", updated_at="t"))
+        await session.commit()
+
+    bible = {"id": "b1", "projectId": "p1", "version": 1, "logline": "x", "genre": "drama",
+             "style": "anime-clean", "characters": [], "locations": [], "constraints": []}
+    shot_list = {
+        "id": "sl1", "projectId": "p1", "bibleVersionId": "b1", "version": 1,
+        "shots": [{
+            "id": "s1", "order": 0, "durationSec": 4.0, "characterIds": [],
+            "visualPrompt": "x", "motionPrompt": "x", "shotSize": "close_up",
+            "cameraMovement": "static", "hook": "none",
+        }],
+    }
+    spec = await commit_spec("p1", "drama", bible, shot_list=shot_list)
+    await approve_spec(spec.id)
+
+    with pytest.raises(MangaError) as exc:
+        await generate_panels(spec.id)
+    assert "kind=drama" in str(exc.value)
+    assert "kind=manga" in str(exc.value)
+
+    await dispose_engine()
+
+
 # ---------- M2 关键帧生成 + 逐镜确认 ----------
 
 
@@ -1162,6 +1275,64 @@ async def test_manga_generate_approve_compose(tmp_path):
     assert result["outputUrl"].endswith(".pdf")
 
     await dispose_engine()
+
+
+@pytest.mark.asyncio
+async def test_generate_panels_endpoint_is_idempotent(client):
+    """重复点击「生成画格」：第二次复用已有行，不再 500、不重复插库。"""
+    from sqlalchemy import select
+    from app.models import MangaPage as MangaPageRow
+    from app.models import MangaPanel as MangaPanelRow
+    from app.models import VideoProject
+    from app.modules.spec.service import approve_spec, commit_spec
+
+    async with get_session() as session:
+        session.add(VideoProject(id="p1", source_text="", status="DRAFTING", created_at="t", updated_at="t"))
+        await session.commit()
+
+    bible = {"id": "b1", "projectId": "p1", "version": 1, "logline": "x", "genre": "manga",
+             "style": "anime-clean", "characters": [], "locations": [], "constraints": []}
+    panel_script = {
+        "id": "ps1", "projectId": "p1", "bibleVersionId": "b1", "version": 1,
+        "readingDirection": "rtl", "pageSize": "a4",
+        "pages": [{
+            "id": "pg1", "projectId": "p1", "index": 0,
+            "panels": [{"id": "mp1", "order": 0, "shape": "rect", "visualPrompt": "特写", "bubbleText": []}],
+            "layoutSpec": {},
+        }],
+    }
+    spec = await commit_spec("p1", "manga", bible, panel_script=panel_script)
+    await approve_spec(spec.id)
+
+    r1 = await client.post(f"/specs/{spec.id}/panels", json={})
+    assert r1.status_code == 201, r1.text
+    items1 = r1.json()["items"]
+    assert len(items1) == 1
+
+    r2 = await client.post(f"/specs/{spec.id}/panels", json={})
+    assert r2.status_code == 201, r2.text  # 回归点：原实现在这里 500
+    assert [p["id"] for p in r2.json()["items"]] == [p["id"] for p in items1]
+
+    async with get_session() as session:
+        pages = (await session.execute(select(MangaPageRow))).scalars().all()
+        panels = (await session.execute(select(MangaPanelRow))).scalars().all()
+    assert len(pages) == 1 and len(panels) == 1
+    assert pages[0].status == "done"  # 生成完成后不再停留在 generating
+
+
+@pytest.mark.asyncio
+async def test_generate_panels_endpoint_integrity_error_returns_409(client, monkeypatch):
+    """并发兜底：唯一键冲突映射为 409 + 明确错误码，而不是 500。"""
+    from sqlalchemy.exc import IntegrityError
+    import app.main as main_module
+
+    async def boom(*args, **kwargs):
+        raise IntegrityError("INSERT INTO manga_pages", {}, Exception("UNIQUE constraint failed"))
+
+    monkeypatch.setattr(main_module, "generate_panels", boom)
+    r = await client.post("/specs/any:spec:1/panels", json={})
+    assert r.status_code == 409
+    assert r.json()["error"] == "PANELS_ALREADY_GENERATED"
 
 
 @pytest.mark.asyncio
