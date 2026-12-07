@@ -242,8 +242,27 @@ CUSTOM_GEMINI = ProviderPreset(
     note="中转/自建服务：用 IMAGE_BASE_URL、VIDEO_BASE_URL 指向其 Gemini 兼容路径。",
 )
 
+# 腾讯混元生图：与 hy4-flash 同一套 TokenHub 密钥，无需单独配置 IMAGE_API_KEY。
+# 同步 OpenAI 兼容端点（tokenhub.tencentmaas.com/v1/images/generations，模型 hy-image-v3.0）。
+HY4_IMAGE = ProviderPreset(
+    id="hy4-image",
+    name="HY4 生图（腾讯 · 复用 LLM Key）",
+    roles=(ProviderRole.image,),
+    api_kind="openai",
+    base_url="https://tokenhub.tencentmaas.com/v1",
+    auth_scheme=AuthScheme.bearer,
+    auth_header="Authorization",
+    key_env={ProviderRole.image: ("LLM_API_KEY", "HY4_API_KEY")},
+    models={ProviderRole.image: "hy-image-v3.0"},
+    endpoints={"image": "/images/generations"},
+    response_paths=dict(OPENAI_COMPATIBLE.response_paths),
+    capabilities=_caps(supportsRefImages=True, maxRefImages=4),
+    note="复用 LLM_API_KEY（与 hy4-flash 同密钥）；需该 Key 已开通生图模型权限，否则自动降级 mock。",
+)
+
 BUILTIN_PROVIDER_PRESETS: tuple[ProviderPreset, ...] = (
     HY4_FLASH,
+    HY4_IMAGE,
     ANTHROPIC,
     OPENAI_COMPATIBLE,
     GEMINI_COMPATIBLE,

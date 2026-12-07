@@ -23,6 +23,9 @@ export async function registerBusinessRoutes(
   workerBaseUrl: string,
   proxy: Proxy,
 ): Promise<void> {
+  // ---------- 本地生成资产（图片/PDF）经网关暴露给前端 ----------
+  app.get('/assets/:name', proxy);
+
   // ---------- 能力分层配置 / 媒体引擎 ----------
   app.get('/config/providers', proxy);
   app.post('/config/providers/select', createValidatedProxy(workerBaseUrl, ProviderSelectionRequestSchema));

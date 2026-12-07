@@ -28,6 +28,7 @@ from .mock import mock_image_port, mock_video_port
 from .port import GenerationPort
 from .providers import (
     BUILTIN_PROVIDER_PRESETS,
+    HY4_IMAGE,
     ProviderPreset,
     get_preset,
     preset_to_info,
@@ -183,7 +184,16 @@ class ProviderResolver:
         provider_id = (
             selection.provider_id if selection else self._settings_provider_id(role)
         )
-        preset = get_preset(provider_id) if provider_id else None
+        # 图像未单独配置但 LLM 有 Key：复用同一 Key 走 hy4-image，免二次配置。
+        shared_llm_image = (
+            role == ProviderRole.image
+            and not provider_id
+            and bool(self._llm_key())
+        )
+        if shared_llm_image:
+            preset = HY4_IMAGE
+        else:
+            preset = get_preset(provider_id) if provider_id else None
         model = (
             (selection.model if selection else None)
             or self._settings_model(role)
@@ -208,6 +218,8 @@ class ProviderResolver:
         # 决策 #37：环境变量都没有时，回退到 DB 加密 Key（由 lifespan 预加载进内存）
         if not api_key:
             api_key = self._db_keys.get(provider_id, "")
+        if not api_key and shared_llm_image:
+            api_key = self._llm_key()
         if preset is None:
             raise ProviderSelectionError(f"unknown provider '{provider_id}'")
         return preset, model, base_url, api_key
@@ -216,7 +228,17 @@ class ProviderResolver:
         role = ProviderRole(role)
         if role in self._selections:
             return True
-        return bool(self._settings_provider_id(role))
+        if self._settings_provider_id(role):
+            return True
+        # 图像未单独配置时，若 LLM 已配好 Key，则复用同一 Key 走 hy4-image，免二次配置。
+        if role == ProviderRole.image and self._llm_key():
+            return True
+        return False
+
+    def _llm_key(self) -> str:
+        """返回 LLM 的明文 Key（env 或 DB 预加载），仅内存使用，不出站到前端。"""
+        key = self._settings_api_key(ProviderRole.llm) or os.getenv("LLM_API_KEY", "").strip()
+        return key or self._db_keys.get("hy4-flash", "")
 
     def resolve(self, role: ProviderRole, protocol_id: str | None = None) -> GenerationPort:
         """按角色返回端口；未配置 provider 时回退到 mock，业务层零改动。"""
