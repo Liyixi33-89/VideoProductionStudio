@@ -39,6 +39,8 @@ export async function registerBusinessRoutes(
   // ---------- 凭证（协议测试连接在 protocols.ts） ----------
   app.get('/credentials', proxy);
   app.post('/credentials', proxy);
+  // 决策 #37：前端直填 Key，worker 加密落库
+  app.post('/credentials/key', proxy);
 
   // ---------- 规格 / 对话收敛 ----------
   app.post('/projects/:projectId/generate-spec', proxy);

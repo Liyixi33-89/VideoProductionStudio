@@ -111,7 +111,8 @@ class UserCredential(Base):
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     protocol_id: Mapped[str] = mapped_column(String)
-    api_key_ref: Mapped[str | None] = mapped_column(String, nullable=True)  # 环境变量引用名（env:XXX）
+    # 环境变量引用名（env:XXX）或 "encrypted:" 占位标记（表示走 encrypted_key）
+    api_key_ref: Mapped[str] = mapped_column(String)
     encrypted_key: Mapped[str | None] = mapped_column(String, nullable=True)  # Fernet 密文（前端直填）
     model_id: Mapped[str] = mapped_column(String)
     created_at: Mapped[str] = mapped_column(String)

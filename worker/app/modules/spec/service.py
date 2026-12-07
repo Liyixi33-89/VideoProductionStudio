@@ -18,7 +18,7 @@ from ...contracts.spec import PanelScript, ShotList, StoryBible
 from ...db import get_session
 from ...models import Series, SpecVersion, VideoProject
 from ..series.service import anchors_for_series
-from .llm import LLMConfig, chat_json
+from .llm import LLMConfig, LLMOutputError, chat_json
 
 
 class SpecValidationError(ValueError):
@@ -265,7 +265,9 @@ SYSTEM_PROMPT = (
     "shotSize 枚举: extreme_close_up|close_up|medium|medium_long|long|extreme_long|full\n"
     "cameraMovement 枚举: static|push_in|pull_out|pan|tilt|track|follow|handheld|zoom\n"
     "hook 枚举: hook|reversal|cliffhanger|none\n"
-    "不要输出 markdown 代码块，直接输出纯 JSON。"
+    "不要输出 markdown 代码块，直接输出纯 JSON。\n"
+    "JSON 语法硬性要求：每个键值对后必须加英文逗号分隔（最后一个除外）；"
+    "字符串内不要出现未转义的双引号；所有中文对白一律用中文引号「」或直接省略引号，不要用英文单引号/双引号包裹。"
 )
 
 
@@ -279,9 +281,33 @@ async def generate_spec_draft(
 
     返回通过校验的草稿 dict（storyBible + 对应分镜）。校验失败抛 SpecValidationError，
     LLM 输出无法解析抛 LLMOutputError，网络/认证失败抛 LLMError。
+
+    LLM 输出 JSON 偶发格式错误（截断/未转义），解析失败时重试一次（换采样），
+    两次都失败才抛 LLMOutputError。
     """
     user_prompt = _build_spec_prompt(kind, idea, history or [])
-    raw = await chat_json(config, SYSTEM_PROMPT, user_prompt)
+    raw: dict | None = None
+    last_err: LLMOutputError | None = None
+    for attempt in range(2):
+        prompt = user_prompt
+        system = SYSTEM_PROMPT
+        if attempt == 1:
+            # 重试：显式要求精简、完整、纯 JSON，降低截断概率
+            system += (
+                "\n上次输出未通过校验。请务必：1) 只输出一个完整的 JSON 对象，"
+                "不要任何解释性文字或 markdown 代码块；2) 分镜控制在 6 个以内，"
+                "每个字段值尽量简短；3) 确保 JSON 完整闭合，不中途截断。"
+            )
+        try:
+            raw = await chat_json(config, system, prompt)
+            break
+        except LLMOutputError as exc:
+            last_err = exc
+            if attempt == 0:
+                continue  # 重试一次
+            raise
+    if raw is None:
+        raise last_err or LLMOutputError("LLM 输出解析失败")
 
     # 契约校验草稿结构
     story_bible = raw.get("storyBible")

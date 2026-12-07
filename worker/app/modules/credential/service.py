@@ -82,10 +82,12 @@ async def list_credentials() -> list[dict]:
 
 
 def _credential_to_view(row: UserCredential) -> dict:
+    # "encrypted:" 是直填模式的占位标记，回传 None 表示「非引用、走密文」
+    ref = row.api_key_ref if row.api_key_ref != "encrypted:" else None
     return {
         "id": row.id,
         "protocolId": row.protocol_id,
-        "apiKeyRef": row.api_key_ref,  # 引用标识，非明文
+        "apiKeyRef": ref,  # 引用标识或 None（直填模式），非明文
         "hasEncryptedKey": row.encrypted_key is not None,  # 只回传「是否有密文」，绝不回传密文/明文
         "modelId": row.model_id,
         "createdAt": row.created_at,
@@ -117,7 +119,7 @@ async def save_plaintext_credential(
         )
         now = _now()
         if existing is not None:
-            existing.api_key_ref = None  # 直填模式：清掉引用
+            existing.api_key_ref = "encrypted:"  # 直填模式：引用位用占位标记（兼容老库 NOT NULL）
             existing.encrypted_key = ciphertext
             existing.model_id = model_id
             row = existing
@@ -125,7 +127,7 @@ async def save_plaintext_credential(
             row = UserCredential(
                 id=f"cred:{protocol_id}",
                 protocol_id=protocol_id,
-                api_key_ref=None,
+                api_key_ref="encrypted:",  # 占位标记，表示走 encrypted_key
                 encrypted_key=ciphertext,
                 model_id=model_id,
                 created_at=now,

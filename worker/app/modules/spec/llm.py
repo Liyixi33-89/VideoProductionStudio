@@ -49,7 +49,7 @@ def _extract_json(text: str) -> dict:
     """从 LLM 文本输出中提取 JSON 对象。
 
     兼容三种形态：纯 JSON、```json ... ``` 代码块、夹在前后缀中的 JSON。
-    并对 LLM 常见的尾随逗号做容错。
+    解析链：标准 json.loads → 去尾随逗号 → json5 容错（容忍缺逗号/单引号/注释）。
     """
     if not text or not text.strip():
         raise LLMOutputError("LLM 返回空文本")
@@ -59,15 +59,28 @@ def _extract_json(text: str) -> dict:
     candidate = fenced.group(1) if fenced else text
 
     def _parse(s: str):
+        # 1) 标准 JSON
         try:
             return json.loads(s)
         except json.JSONDecodeError:
+            pass
+        # 2) 去尾随逗号
+        try:
             return json.loads(_strip_trailing_commas(s))
+        except json.JSONDecodeError:
+            pass
+        # 3) json5 容错（缺逗号/单引号/尾随逗号/注释）
+        try:
+            import json5
+
+            return json5.loads(s)
+        except Exception:
+            raise
 
     # 直接尝试解析
     try:
         parsed = _parse(candidate)
-    except json.JSONDecodeError:
+    except Exception:
         # 夹在前后缀中：截取第一个 { 到最后一个 }
         start = candidate.find("{")
         end = candidate.rfind("}")
@@ -75,7 +88,7 @@ def _extract_json(text: str) -> dict:
             raise LLMOutputError("LLM 输出无 JSON 对象")
         try:
             parsed = _parse(candidate[start : end + 1])
-        except json.JSONDecodeError as exc:
+        except Exception as exc:
             raise LLMOutputError(f"JSON 解析失败: {exc}") from exc
 
     if not isinstance(parsed, dict):
@@ -189,7 +202,7 @@ async def chat_raw(config: LLMConfig, system: str, user: str, max_tokens: int = 
     return resp.status_code, str(text)[:500]
 
 
-async def chat_json(config: LLMConfig, system: str, user: str, max_tokens: int = 4096) -> dict:
+async def chat_json(config: LLMConfig, system: str, user: str, max_tokens: int = 8192) -> dict:
     """调用 LLM 并返回结构化 JSON（dict）。
 
     - 认证按 api_kind 选择；明文密钥只进请求头，不落日志。

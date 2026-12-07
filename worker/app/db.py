@@ -41,12 +41,44 @@ def init_engine(settings: Settings) -> None:
 
 
 async def init_schema() -> None:
-    """M0 用 create_all 建表；生产演进用 Alembic 迁移。"""
+    """M0 用 create_all 建表；生产演进用 Alembic 迁移。
+
+    轻量列迁移：create_all 不会 ALTER 已有表，故对「新增列」做幂等补列，
+    避免老库缺列导致启动即 500（如 user_credentials.encrypted_key）。
+    """
     assert _engine is not None, "init_engine() must be called first"
     from . import models  # noqa: F401  注册映射
 
     async with _engine.begin() as conn:
         await conn.run_sync(models.Base.metadata.create_all)
+        await _apply_light_migrations(conn)
+
+
+async def _apply_light_migrations(conn) -> None:
+    """幂等补列：检测缺列则 ALTER TABLE ADD COLUMN（仅 SQLite）。"""
+    from sqlalchemy import text
+
+    url = str(_engine.url) if _engine is not None else ""
+    if not url.startswith("sqlite"):
+        return
+
+    migrations: dict[str, dict[str, str]] = {
+        "user_credentials": {
+            "encrypted_key": "VARCHAR",
+        },
+    }
+
+    for table, columns in migrations.items():
+        # 读取现有列
+        existing = set()
+        result = await conn.execute(text(f"PRAGMA table_info({table})"))
+        for row in result:
+            existing.add(row[1])  # name 是第 2 列
+        for col_name, col_type in columns.items():
+            if col_name not in existing:
+                await conn.execute(
+                    text(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_type}")
+                )
 
 
 async def dispose_engine() -> None:

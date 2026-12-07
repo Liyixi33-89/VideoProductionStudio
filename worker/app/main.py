@@ -896,6 +896,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 payload.get("apiKey", ""),
                 payload.get("modelId", ""),
             )
+            # 保存后立即刷新 resolver 内存里的解密 Key（避免重启才生效）
+            from .modules.credential.service import load_all_plaintext_keys
+            get_resolver().preload_db_keys(await load_all_plaintext_keys())
         except CredentialError as exc:
             return JSONResponse(status_code=400, content={"error": "INVALID_CREDENTIAL", "details": str(exc)})
         return JSONResponse(status_code=201, content=view)
