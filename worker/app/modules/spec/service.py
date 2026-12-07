@@ -57,6 +57,72 @@ class SpecCommitError(ValueError):
     """规格提交失败：项目不存在或版本冲突。"""
 
 
+# LLM 输出的 shape 别名 → 契约枚举（rect/tall/wide/circle）
+_SHAPE_ALIASES = {
+    "vertical": "tall",
+    "horizontal": "wide",
+    "full_bleed": "wide",
+    "fullbleed": "wide",
+    "square": "rect",
+    "portrait": "tall",
+    "landscape": "wide",
+    "round": "circle",
+    "oval": "circle",
+}
+
+
+def _normalize_panel_script(panel_script: dict, project_id: str) -> dict:
+    """对 LLM 生成的 manga 分格脚本做松散输出规范化。
+
+    LLM 常见偏差：
+    1. page 缺 projectId → 补齐；
+    2. panel.shape 用了别名（vertical/full_bleed...）→ 映射到契约枚举；
+    3. panel.shape 非法且无法映射 → 回退 rect；
+    4. layoutSpec 是字符串描述 → 转为 { description } 对象。
+    """
+    pages = panel_script.get("pages")
+    if not isinstance(pages, list):
+        return panel_script
+
+    normalized_pages: list[dict] = []
+    for page in pages:
+        if not isinstance(page, dict):
+            continue
+        p = dict(page)
+        p.setdefault("projectId", project_id)
+        # 规范化 page 内每个 panel
+        panels = p.get("panels")
+        if isinstance(panels, list):
+            norm_panels: list[dict] = []
+            for panel in panels:
+                if not isinstance(panel, dict):
+                    continue
+                np_ = dict(panel)
+                shape = np_.get("shape")
+                if isinstance(shape, str):
+                    low = shape.lower()
+                    if low in ("rect", "tall", "wide", "circle"):
+                        np_["shape"] = low
+                    elif low in _SHAPE_ALIASES:
+                        np_["shape"] = _SHAPE_ALIASES[low]
+                    else:
+                        np_["shape"] = "rect"
+                else:
+                    np_["shape"] = "rect"
+                # bubbleText 保证是 list
+                if not isinstance(np_.get("bubbleText"), list):
+                    np_["bubbleText"] = []
+                norm_panels.append(np_)
+            p["panels"] = norm_panels
+        # layoutSpec 字符串 → 对象
+        if isinstance(p.get("layoutSpec"), str):
+            p["layoutSpec"] = {"description": p["layoutSpec"]}
+        normalized_pages.append(p)
+
+    panel_script["pages"] = normalized_pages
+    return panel_script
+
+
 async def commit_spec(
     project_id: str,
     kind: str,
@@ -114,7 +180,7 @@ async def commit_spec(
             **shot_list,
         }
     shot_instance = validate_shot_list(shot_list) if shot_list is not None else None
-    # PanelScript 同样补齐服务端元数据字段
+    # PanelScript 同样补齐服务端元数据字段，并对 LLM 松散输出做规范化
     if panel_script is not None:
         panel_script = {
             "id": f"{project_id}:panels:1",
@@ -123,6 +189,7 @@ async def commit_spec(
             "version": 1,
             **panel_script,
         }
+        panel_script = _normalize_panel_script(panel_script, project_id)
     panel_instance = validate_panel_script(panel_script) if panel_script is not None else None
 
     # 产线类型与分镜一致性：drama 必带 shot_list，manga 必带 panel_script
@@ -298,6 +365,8 @@ SYSTEM_PROMPT = (
     "visualPrompt, motionPrompt, dialogue?, shotSize?, cameraMovement?, hook?, emotion? }\n"
     "- manga 追加 panelScript: { readingDirection, pageSize, pages[] }，page: { id, index, panels[], layoutSpec }，"
     "panel: { id, order, shape, visualPrompt, bubbleText[] }\n"
+    "  shape 只能是 rect|tall|wide|circle 之一（竖格用 tall，横格用 wide，满版用 wide，方形用 rect，圆形用 circle）；"
+    "layoutSpec 必须是 JSON 对象（如 {\"columns\":2}），不要输出文字描述。\n"
     "shotSize 枚举: extreme_close_up|close_up|medium|medium_long|long|extreme_long|full\n"
     "cameraMovement 枚举: static|push_in|pull_out|pan|tilt|track|follow|handheld|zoom\n"
     "hook 枚举: hook|reversal|cliffhanger|none\n"
